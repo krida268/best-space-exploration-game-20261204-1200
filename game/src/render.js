@@ -1,0 +1,757 @@
+// render.js — everything the captain sees through the viewport: parallax
+// starfield and nebulae, each site drawn as a place worth reaching, the
+// Meridian with her drive flare, scan rings, and the full sector chart.
+
+import { makeRng, TAU, clamp, dist } from "./rng.js";
+import { FLAVOR_ART, SECTOR_RADIUS, nearestUncharted } from "./world.js";
+
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+
+function worldToScreen(state, x, y) {
+  const cam = state.camera;
+  return {
+    x: (x - cam.x) * cam.zoom + VIEW_W / 2,
+    y: (y - cam.y) * cam.zoom + VIEW_H / 2,
+  };
+}
+
+function onScreen(p, margin) {
+  return p.x > -margin && p.x < VIEW_W + margin && p.y > -margin && p.y < VIEW_H + margin;
+}
+
+// ---------- background ----------
+
+function drawBackground(ctx, state, t) {
+  ctx.fillStyle = "#04060f";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const cam = state.camera;
+
+  for (const neb of state.nebulae) {
+    const p = worldToScreen(state, neb.x, neb.y);
+    const r = neb.r * cam.zoom;
+    if (!onScreen(p, r)) continue;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+    g.addColorStop(0, neb.tint);
+    g.addColorStop(1, "rgba(4,6,15,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, TAU);
+    ctx.fill();
+  }
+
+  for (const layer of state.starLayers) {
+    for (const star of layer.stars) {
+      const span = 5200;
+      let x = (star.x - cam.x * layer.parallax) % span;
+      let y = (star.y - cam.y * layer.parallax) % span;
+      if (x < -2600) x += span;
+      if (x > 2600) x -= span;
+      if (y < -2600) y += span;
+      if (y > 2600) y -= span;
+      const sx = x + VIEW_W / 2;
+      const sy = y + VIEW_H / 2;
+      if (sx < -4 || sx > VIEW_W + 4 || sy < -4 || sy > VIEW_H + 4) continue;
+      const tw = 0.72 + 0.28 * Math.sin(t * 1.7 + star.tw);
+      ctx.globalAlpha = layer.alpha * tw;
+      ctx.fillStyle = star.warm ? "#ffe6b8" : "#dfe9ff";
+      ctx.beginPath();
+      ctx.arc(sx, sy, layer.size, 0, TAU);
+      ctx.fill();
+      if (layer.size > 2.2) {
+        ctx.globalAlpha *= 0.35;
+        ctx.fillRect(sx - layer.size * 3, sy - 0.6, layer.size * 6, 1.2);
+        ctx.fillRect(sx - 0.6, sy - layer.size * 3, 1.2, layer.size * 6);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- site bodies ----------
+
+function shadeSphere(ctx, x, y, r, art, lightAngle) {
+  const lx = x + Math.cos(lightAngle) * r * 0.55;
+  const ly = y + Math.sin(lightAngle) * r * 0.55;
+  const g = ctx.createRadialGradient(lx, ly, r * 0.1, x, y, r * 1.25);
+  g.addColorStop(0, art.light);
+  g.addColorStop(0.45, art.base);
+  g.addColorStop(1, art.dark);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.fill();
+}
+
+function drawPlanetDetails(ctx, site, x, y, r, t) {
+  const art = FLAVOR_ART[site.flavor];
+  const rng = makeRng(site.seed);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.clip();
+
+  if (site.flavor === "gas") {
+    for (let i = 0; i < 7; i++) {
+      const yy = y - r + (i / 6) * r * 2 + Math.sin(t * 0.1 + i) * 2;
+      ctx.fillStyle = i % 2 ? "rgba(255,244,214,0.28)" : "rgba(110,79,34,0.30)";
+      ctx.fillRect(x - r, yy, r * 2, r * 0.24);
+    }
+    ctx.fillStyle = "rgba(214,120,70,0.55)";
+    ctx.beginPath();
+    ctx.ellipse(x + r * 0.3, y + r * 0.25, r * 0.3, r * 0.16, 0, 0, TAU);
+    ctx.fill();
+  } else if (site.flavor === "verdant" || site.flavor === "ocean") {
+    ctx.fillStyle = site.flavor === "verdant" ? "rgba(232,217,138,0.5)" : "rgba(124,242,211,0.4)";
+    for (let i = 0; i < 5; i++) {
+      const cx = x + (rng() - 0.5) * r * 1.5;
+      const cy = y + (rng() - 0.5) * r * 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * (0.2 + rng() * 0.3), r * (0.12 + rng() * 0.2), rng() * TAU, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    for (let i = 0; i < 4; i++) {
+      const cx = x + ((rng() + t * 0.004) % 1 - 0.5) * r * 2.2;
+      const cy = y + (rng() - 0.5) * r * 1.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r * 0.3, r * 0.09, 0, 0, TAU);
+      ctx.fill();
+    }
+  } else if (site.flavor === "volcanic") {
+    ctx.strokeStyle = "rgba(255,110,40,0.85)";
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      let px = x + (rng() - 0.5) * r * 1.4;
+      let py = y + (rng() - 0.5) * r * 1.4;
+      ctx.moveTo(px, py);
+      for (let j = 0; j < 4; j++) {
+        px += (rng() - 0.5) * r * 0.5;
+        py += (rng() - 0.5) * r * 0.5;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  } else if (site.flavor === "crystal") {
+    ctx.fillStyle = "rgba(255,154,213,0.5)";
+    for (let i = 0; i < 8; i++) {
+      const cx = x + (rng() - 0.5) * r * 1.5;
+      const cy = y + (rng() - 0.5) * r * 1.5;
+      const s = r * (0.08 + rng() * 0.12);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s);
+      ctx.lineTo(cx + s * 0.7, cy + s);
+      ctx.lineTo(cx - s * 0.7, cy + s);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else {
+    // Desert and ice worlds: craters.
+    for (let i = 0; i < 7; i++) {
+      const cx = x + (rng() - 0.5) * r * 1.5;
+      const cy = y + (rng() - 0.5) * r * 1.5;
+      const cr = r * (0.07 + rng() * 0.14);
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, cr, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.25)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, cr, Math.PI * 0.9, Math.PI * 1.7);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Atmosphere rim.
+  ctx.strokeStyle = art.accent;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 2, 0, TAU);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  if (site.ringed) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.32);
+    for (let i = 0; i < 3; i++) {
+      ctx.strokeStyle = `rgba(242,227,187,${0.5 - i * 0.13})`;
+      ctx.lineWidth = 5 - i;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * (1.45 + i * 0.16), r * (0.42 + i * 0.05), 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawStation(ctx, site, x, y, r, t) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(t * 0.12);
+  ctx.strokeStyle = "#aebfe8";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, 0, TAU);
+  ctx.stroke();
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.2);
+    ctx.lineTo(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#dfe9ff";
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.24, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = Math.sin(t * 3) > 0 ? "#ffd23c" : "#8a6a1d";
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.1, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAsteroids(ctx, site, x, y, r, t) {
+  const rng = makeRng(site.seed);
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * TAU + t * 0.02 * (rng() > 0.5 ? 1 : -1);
+    const rr = Math.sqrt(rng()) * r;
+    const rx = x + Math.cos(a) * rr;
+    const ry = y + Math.sin(a) * rr * 0.8;
+    const size = 4 + rng() * 13;
+    ctx.fillStyle = rng() > 0.75 ? "#c8a86a" : "#8a7a68";
+    ctx.beginPath();
+    for (let j = 0; j < 6; j++) {
+      const aa = (j / 6) * TAU + rng() * 0.5;
+      const px = rx + Math.cos(aa) * size * (0.6 + rng() * 0.6);
+      const py = ry + Math.sin(aa) * size * (0.6 + rng() * 0.6);
+      if (j === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawComet(ctx, site, x, y, t) {
+  const tailAngle = (site.heading || 0) + Math.PI;
+  const grad = ctx.createLinearGradient(x, y, x + Math.cos(tailAngle) * 150, y + Math.sin(tailAngle) * 150);
+  grad.addColorStop(0, "rgba(174,227,255,0.75)");
+  grad.addColorStop(1, "rgba(174,227,255,0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + Math.cos(tailAngle + 0.14) * 150, y + Math.sin(tailAngle + 0.14) * 150);
+  ctx.lineTo(x + Math.cos(tailAngle - 0.14) * 150, y + Math.sin(tailAngle - 0.14) * 150);
+  ctx.closePath();
+  ctx.fill();
+  shadeSphere(ctx, x, y, site.radius * 0.55, FLAVOR_ART.comet, -0.8);
+  ctx.fillStyle = "rgba(255,255,255,0.9)";
+  ctx.beginPath();
+  ctx.arc(x, y, 4 + Math.sin(t * 6) * 1.2, 0, TAU);
+  ctx.fill();
+}
+
+function drawPulsar(ctx, site, x, y, t) {
+  const beam = t * 1.4;
+  for (const off of [0, Math.PI]) {
+    const a = beam + off;
+    const grad = ctx.createLinearGradient(x, y, x + Math.cos(a) * 320, y + Math.sin(a) * 320);
+    grad.addColorStop(0, "rgba(160,210,255,0.55)");
+    grad.addColorStop(1, "rgba(160,210,255,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a + 0.09) * 320, y + Math.sin(a + 0.09) * 320);
+    ctx.lineTo(x + Math.cos(a - 0.09) * 320, y + Math.sin(a - 0.09) * 320);
+    ctx.closePath();
+    ctx.fill();
+  }
+  shadeSphere(ctx, x, y, site.radius * 0.6, FLAVOR_ART.pulsar, -0.8);
+}
+
+function drawWormhole(ctx, site, x, y, t, isTwin) {
+  const r = site.radius * (isTwin ? 0.8 : 1);
+  ctx.save();
+  ctx.translate(x, y);
+  for (let i = 0; i < 3; i++) {
+    ctx.strokeStyle = `rgba(124,242,211,${0.65 - i * 0.16})`;
+    ctx.lineWidth = 3.5 - i * 0.6;
+    ctx.beginPath();
+    const start = t * (1.2 + i * 0.4) * (isTwin ? -1 : 1);
+    ctx.arc(0, 0, r * (1 - i * 0.24), start, start + TAU * 0.78);
+    ctx.stroke();
+  }
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.7);
+  g.addColorStop(0, "rgba(234,255,246,0.95)");
+  g.addColorStop(0.5, "rgba(124,242,211,0.45)");
+  g.addColorStop(1, "rgba(124,242,211,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.7, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawBlackHole(ctx, site, x, y, t) {
+  const r = site.radius;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.4);
+  for (let i = 0; i < 3; i++) {
+    ctx.strokeStyle = `rgba(255,${150 - i * 25},70,${0.75 - i * 0.18})`;
+    ctx.lineWidth = 6 - i * 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * (1.7 + i * 0.3), r * (0.5 + i * 0.1), 0, t * 0.6 + i, t * 0.6 + i + TAU * 0.8);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = "#000000";
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.8, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,220,170,0.9)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.8, 0, TAU);
+  ctx.stroke();
+}
+
+function drawHeart(ctx, site, x, y, t, unlocked) {
+  const pulse = 1 + Math.sin(t * 1.6) * 0.06;
+  const r = site.radius * pulse;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
+  g.addColorStop(0, unlocked ? "rgba(255,233,138,0.5)" : "rgba(160,170,220,0.25)");
+  g.addColorStop(1, "rgba(255,233,138,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 2.6, 0, TAU);
+  ctx.fill();
+  shadeSphere(ctx, x, y, r * 0.72, FLAVOR_ART.heart, -0.9);
+  ctx.strokeStyle = unlocked ? "#ffe98a" : "rgba(200,210,240,0.5)";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, r * 1.05, t * 0.5, t * 0.5 + TAU * 0.7);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 1.3, -t * 0.35, -t * 0.35 + TAU * 0.55);
+  ctx.stroke();
+}
+
+function drawSite(ctx, state, site, t) {
+  const p = worldToScreen(state, site.x, site.y);
+  const r = site.radius * state.camera.zoom;
+  if (!onScreen(p, r * 3 + 340)) {
+    if (site.kind === "wormhole") drawWormholeTwin(ctx, state, site, t);
+    return;
+  }
+
+  if (site.kind === "planet") {
+    shadeSphere(ctx, p.x, p.y, r, FLAVOR_ART[site.flavor], -0.85);
+    drawPlanetDetails(ctx, site, p.x, p.y, r, t);
+  } else if (site.kind === "station") {
+    drawStation(ctx, site, p.x, p.y, r, t);
+  } else if (site.kind === "asteroids") {
+    drawAsteroids(ctx, site, p.x, p.y, r, t);
+  } else if (site.kind === "comet") {
+    drawComet(ctx, site, p.x, p.y, t);
+  } else if (site.kind === "pulsar") {
+    drawPulsar(ctx, site, p.x, p.y, t);
+  } else if (site.kind === "wormhole") {
+    drawWormhole(ctx, site, p.x, p.y, t, false);
+    drawWormholeTwin(ctx, state, site, t);
+  } else if (site.kind === "blackhole") {
+    drawBlackHole(ctx, site, p.x, p.y, t);
+  } else if (site.kind === "heart") {
+    drawHeart(ctx, site, p.x, p.y, t, state.heartUnlocked);
+  }
+
+  // Scan ring: the circle a captain must sit inside to survey the site.
+  const scanR = (site.radius + 120) * state.camera.zoom;
+  ctx.strokeStyle = site.scanned ? "rgba(124,242,211,0.28)" : "rgba(255,210,60,0.4)";
+  ctx.setLineDash([8, 7]);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, scanR, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Name plate.
+  ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  const label = site.scanned ? site.name : site.kind === "heart" && !state.heartUnlocked ? "??? — sealed" : site.name + " ?";
+  const w = ctx.measureText(label).width + 18;
+  const ly = p.y - r - 26;
+  ctx.fillStyle = "rgba(8,12,28,0.78)";
+  ctx.beginPath();
+  ctx.roundRect(p.x - w / 2, ly - 14, w, 24, 6);
+  ctx.fill();
+  ctx.fillStyle = site.scanned ? "#7cf2d3" : "#ffe98a";
+  ctx.fillText(label, p.x, ly + 4);
+}
+
+function drawWormholeTwin(ctx, state, site, t) {
+  const p = worldToScreen(state, site.twinX, site.twinY);
+  if (!onScreen(p, 220)) return;
+  drawWormhole(ctx, site, p.x, p.y, t, true);
+  ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#7cf2d3";
+  ctx.fillText("The Two Doors — far mouth", p.x, p.y - site.radius - 14);
+}
+
+// ---------- the ship ----------
+
+function drawShip(ctx, state, t) {
+  const ship = state.ship;
+  const p = worldToScreen(state, ship.x, ship.y);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(ship.heading);
+  ctx.scale(1.18, 1.18);
+
+  // Drive flare behind the hull.
+  if (ship.flare > 0.03) {
+    const len = 26 + ship.flare * 42 + Math.sin(t * 40) * 4;
+    const g = ctx.createLinearGradient(-14, 0, -14 - len, 0);
+    g.addColorStop(0, "rgba(255,240,190,0.95)");
+    g.addColorStop(0.4, "rgba(255,160,60,0.75)");
+    g.addColorStop(1, "rgba(255,90,40,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(-13, -6);
+    ctx.lineTo(-14 - len, 0);
+    ctx.lineTo(-13, 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Hull: a survey arrow with swept survey wings.
+  ctx.fillStyle = "#e8ecf7";
+  ctx.beginPath();
+  ctx.moveTo(22, 0);
+  ctx.lineTo(6, -7);
+  ctx.lineTo(-6, -18);
+  ctx.lineTo(-14, -9);
+  ctx.lineTo(-14, 9);
+  ctx.lineTo(-6, 18);
+  ctx.lineTo(6, 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#ffd23c";
+  ctx.beginPath();
+  ctx.moveTo(22, 0);
+  ctx.lineTo(10, -4);
+  ctx.lineTo(10, 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#2a3f7d";
+  ctx.beginPath();
+  ctx.arc(4, 0, 4.5, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = "#7cf2d3";
+  ctx.beginPath();
+  ctx.arc(4, 0, 2.2, 0, TAU);
+  ctx.fill();
+
+  // Blinking nav lights.
+  const blink = Math.sin(t * 4.5) > 0.2;
+  ctx.fillStyle = blink ? "#ff5a5a" : "#7a2a2a";
+  ctx.beginPath();
+  ctx.arc(-6, -17, 2.4, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = blink ? "#5aff8a" : "#2a7a3a";
+  ctx.beginPath();
+  ctx.arc(-6, 17, 2.4, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  // Braking puffs.
+  if (ship.braking) {
+    ctx.strokeStyle = "rgba(174,227,255,0.6)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 30 + Math.sin(t * 10) * 3, 0, TAU);
+    ctx.stroke();
+  }
+}
+
+// ---------- overlays in world space ----------
+
+function drawTrail(ctx, state) {
+  if (state.trail.length < 2) return;
+  ctx.strokeStyle = "rgba(157,184,255,0.35)";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([3, 7]);
+  ctx.beginPath();
+  state.trail.forEach((pt, i) => {
+    const p = worldToScreen(state, pt.x, pt.y);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawScanRing(ctx, state, t) {
+  const scan = state.scan;
+  if (!scan.site) return;
+  const p = worldToScreen(state, scan.site.x, scan.site.y);
+  const r = (scan.site.radius + 120) * state.camera.zoom;
+  ctx.strokeStyle = "#7cf2d3";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, -Math.PI / 2, -Math.PI / 2 + TAU * scan.progress);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(124,242,211,0.5)";
+  ctx.lineWidth = 2;
+  const sweep = -Math.PI / 2 + TAU * scan.progress;
+  const sp = worldToScreen(state, state.ship.x, state.ship.y);
+  ctx.beginPath();
+  ctx.moveTo(sp.x, sp.y);
+  ctx.lineTo(p.x + Math.cos(sweep) * r, p.y + Math.sin(sweep) * r);
+  ctx.stroke();
+  ctx.font = "800 16px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#eafff6";
+  ctx.fillText("SCANNING " + Math.round(scan.progress * 100) + "%", p.x, p.y + r + 26);
+}
+
+function drawCompass(ctx, state) {
+  if (state.mode !== "play" || state.scan.site) return;
+  const target = nearestUncharted(state.sites, state.ship.x, state.ship.y);
+  if (!target) return;
+  const p = worldToScreen(state, state.ship.x, state.ship.y);
+  const a = Math.atan2(target.y - state.ship.y, target.x - state.ship.x);
+  const d = dist(state.ship.x, state.ship.y, target.x, target.y);
+  ctx.save();
+  ctx.translate(p.x + Math.cos(a) * 74, p.y + Math.sin(a) * 74);
+  ctx.rotate(a);
+  ctx.fillStyle = "#ffd23c";
+  ctx.beginPath();
+  ctx.moveTo(13, 0);
+  ctx.lineTo(-8, -8);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-8, 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "rgba(255,233,138,0.95)";
+  ctx.fillText(target.name + " · " + Math.round(d) + "u", p.x + Math.cos(a) * 74, p.y + Math.sin(a) * 74 - 24);
+}
+
+function drawParticles(ctx, state) {
+  for (const pt of state.particles) {
+    const p = worldToScreen(state, pt.x, pt.y);
+    if (!onScreen(p, 30)) continue;
+    ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
+    ctx.fillStyle = pt.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, pt.size, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawFloaters(ctx, state) {
+  ctx.font = "800 19px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (const f of state.floaters) {
+    const p = worldToScreen(state, f.x, f.y);
+    ctx.globalAlpha = clamp(f.life / f.maxLife, 0, 1);
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- the sector chart (M) ----------
+
+export function drawStarchart(ctx, state, t) {
+  ctx.fillStyle = "rgba(4,7,18,0.96)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const cx = VIEW_W / 2 - 90;
+  const cy = VIEW_H / 2 + 16;
+  const scale = 300 / SECTOR_RADIUS;
+  const toMap = (x, y) => ({ x: cx + x * scale, y: cy + y * scale });
+
+  ctx.font = "900 30px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#f4f7ff";
+  ctx.fillText("STARCHART — THE UNLIT REACHES", 36, 48);
+  ctx.font = "600 15px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#9db8ff";
+  ctx.fillText("Gold: uncharted · Teal: charted · Press M to return to the helm", 36, 72);
+
+  // Range rings.
+  ctx.strokeStyle = "rgba(140,170,255,0.22)";
+  ctx.lineWidth = 1.4;
+  for (const rr of [1450, 2650, 3850, 5050]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rr * scale, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(140,170,255,0.5)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, SECTOR_RADIUS * scale, 0, TAU);
+  ctx.stroke();
+
+  // Course trail.
+  if (state.trail.length > 1) {
+    ctx.strokeStyle = "rgba(157,184,255,0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    state.trail.forEach((pt, i) => {
+      const p = toMap(pt.x, pt.y);
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.stroke();
+  }
+
+  // Wormhole link.
+  const door = state.sites.find((s) => s.kind === "wormhole");
+  if (door) {
+    const a = toMap(door.x, door.y);
+    const b = toMap(door.twinX, door.twinY);
+    ctx.strokeStyle = "rgba(124,242,211,0.6)";
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Entry beacon.
+  const home = toMap(0, 260);
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(home.x, home.y, 4, 0, TAU);
+  ctx.fill();
+  ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#b9c8ee";
+  ctx.fillText("ENTRY BEACON", home.x + 9, home.y + 4);
+
+  // Sites, with labels nudged apart where neighbours crowd.
+  const placedLabels = [];
+  for (const site of state.sites) {
+    const p = toMap(site.x, site.y);
+    const art = FLAVOR_ART[site.flavor];
+    ctx.fillStyle = site.scanned ? "#7cf2d3" : art.base;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(5, site.radius * scale * 2.2), 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = site.scanned ? "#7cf2d3" : "#ffd23c";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(8, site.radius * scale * 2.2 + 3), 0, TAU);
+    ctx.stroke();
+    ctx.font = "700 13.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillStyle = site.scanned ? "#c8fff0" : "#ffe98a";
+    const label = site.kind === "heart" && !state.heartUnlocked ? "Heart of the Unlit (sealed)" : site.name;
+    const lw = ctx.measureText(label).width;
+    let lx = p.x + 13;
+    let ly = p.y + 4;
+    if (lx + lw > VIEW_W - 320) lx = p.x - lw - 13;
+    for (let tries = 0; tries < 4; tries++) {
+      const clash = placedLabels.some((b) => lx < b.x + b.w && lx + lw > b.x && Math.abs(ly - b.y) < 15);
+      if (!clash) break;
+      ly += 16;
+    }
+    placedLabels.push({ x: lx, y: ly, w: lw });
+    ctx.fillText(label, lx, ly);
+  }
+
+  // The Meridian.
+  const sp = toMap(state.ship.x, state.ship.y);
+  ctx.save();
+  ctx.translate(sp.x, sp.y);
+  ctx.rotate(state.ship.heading);
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.moveTo(11, 0);
+  ctx.lineTo(-8, -6);
+  ctx.lineTo(-5, 0);
+  ctx.lineTo(-8, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.font = "800 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("SV MERIDIAN", sp.x + 14, sp.y - 8);
+
+  // Legend panel.
+  const lx = VIEW_W - 300;
+  ctx.fillStyle = "rgba(8,12,28,0.85)";
+  ctx.beginPath();
+  ctx.roundRect(lx, 96, 268, 300, 10);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(140,170,255,0.35)";
+  ctx.stroke();
+  ctx.font = "800 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#9db8ff";
+  ctx.fillText("CHART LEGEND", lx + 16, 122);
+  const rows = [
+    ["#ffd23c", "Uncharted site — scan to survey"],
+    ["#7cf2d3", "Charted site — yields may remain"],
+    ["#ffffff", "SV Meridian — your ship"],
+    ["#7cf2d3", "Dashed line — wormhole road"],
+    ["#ff8a3c", "Outer rings — richer, riskier"],
+  ];
+  ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+  rows.forEach((row, i) => {
+    const y = 148 + i * 30;
+    ctx.fillStyle = row[0];
+    ctx.beginPath();
+    ctx.arc(lx + 22, y - 4, 5, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "#dbe4fb";
+    ctx.fillText(row[1], lx + 36, y);
+  });
+  ctx.fillStyle = "#ffe98a";
+  ctx.font = "800 14px 'Segoe UI', system-ui, sans-serif";
+  const charted = state.sites.filter((s) => s.scanned).length;
+  ctx.fillText("CHARTED " + charted + " / " + state.sites.length + " SITES", lx + 16, 330);
+  ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillStyle = "#b9c8ee";
+  ctx.fillText(state.heartUnlocked ? "The Heart is open. Go and see it." : "Chart 8 sites to unseal the Heart.", lx + 16, 356);
+}
+
+// ---------- frame ----------
+
+export function drawScene(ctx, state, t) {
+  if (state.mode === "map") {
+    drawStarchart(ctx, state, t);
+    return;
+  }
+  drawBackground(ctx, state, t);
+  if (state.mode !== "title") drawTrail(ctx, state);
+  for (const site of state.sites) drawSite(ctx, state, site, t);
+  drawParticles(ctx, state);
+  if (state.mode === "play" || state.mode === "survey") {
+    drawScanRing(ctx, state, t);
+    drawFloaters(ctx, state);
+  }
+  if (state.mode !== "title") drawShip(ctx, state, t);
+  drawCompass(ctx, state);
+
+  // Low-resource vignette pulse.
+  const res = state.resources;
+  if (res.hull < 30 || res.oxygen < 22 || res.fuel < 15) {
+    const a = 0.1 + 0.07 * Math.sin(t * 5);
+    const g = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.85);
+    g.addColorStop(0, "rgba(255,60,40,0)");
+    g.addColorStop(1, `rgba(255,60,40,${a})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
+}
