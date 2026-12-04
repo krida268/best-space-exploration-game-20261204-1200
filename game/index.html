@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starchart: The Unlit Reaches</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="1280" height="720"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="resources">
+      <div class="res" id="res-fuel">
+        <span class="res-name">FUEL</span>
+        <span class="res-bar"><span class="res-fill fuel"></span></span>
+        <span class="res-num">100</span>
+      </div>
+      <div class="res" id="res-oxygen">
+        <span class="res-name">OXYGEN</span>
+        <span class="res-bar"><span class="res-fill oxygen"></span></span>
+        <span class="res-num">100</span>
+      </div>
+      <div class="res" id="res-hull">
+        <span class="res-name">HULL</span>
+        <span class="res-bar"><span class="res-fill hull"></span></span>
+        <span class="res-num">100</span>
+      </div>
+      <div class="res counts">
+        <span class="count minerals">&#9670; MINERALS <b id="count-minerals">0</b></span>
+        <span class="count data">&#10022; DATA <b id="count-data">0</b></span>
+        <span class="count charted">CHARTED <b id="count-charted">0/16</b></span>
+      </div>
+    </div>
+
+    <div id="objective">
+      <div id="objective-title">EXPEDITION ORDERS</div>
+      <div id="objective-text">Chart 8 sites to unlock the Heart of the Unlit.</div>
+      <div id="sol-clock">SOL 1</div>
+    </div>
+
+    <div id="log-panel">
+      <div id="log-title">DISCOVERY LOG</div>
+      <ul id="log-list"></ul>
+    </div>
+
+    <div id="minimap-box">
+      <div id="minimap-title">SECTOR CHART</div>
+      <canvas id="minimap" width="196" height="196"></canvas>
+    </div>
+
+    <div id="controls-hint">WASD thrust &middot; SPACE brake &middot; hold E scan &middot; M chart &middot; H help</div>
+    <div id="prompt" class="hidden"></div>
+    <div id="toast" class="hidden"></div>
+  </div>
+
+  <div id="survey" class="hidden">
+    <div id="survey-head">
+      <div>
+        <div id="survey-name">Uncharted site</div>
+        <div id="survey-type">Planet</div>
+      </div>
+      <button id="survey-close" type="button">Leave orbit (Esc)</button>
+    </div>
+    <p id="survey-finding"></p>
+    <div id="survey-yields"></div>
+    <div id="survey-actions"></div>
+    <p id="survey-note"></p>
+  </div>
+
+  <div id="title-screen">
+    <div class="title-kicker">SURVEY VESSEL SV MERIDIAN &middot; DEEP CHART EXPEDITION</div>
+    <h1>STARCHART</h1>
+    <div class="title-sub">THE UNLIT REACHES</div>
+    <p class="title-blurb">A dark sector waits beyond the last beacon. Fly the Meridian
+      from world to world: scan what you find, mine what you need, and mind your
+      fuel and air — the chart only rewards captains who come back.</p>
+    <div class="title-controls">
+      <span><b>WASD / Arrows</b> thrust</span>
+      <span><b>Space</b> brake</span>
+      <span><b>Hold E</b> scan a site</span>
+      <span><b>M</b> sector chart</span>
+      <span><b>P</b> pause</span>
+      <span><b>H</b> help</span>
+    </div>
+    <button id="launch" type="button">Launch expedition</button>
+    <div class="title-foot">Chart 8 sites to unlock the Heart of the Unlit, then reach it.</div>
+  </div>
+
+  <div id="end-screen" class="hidden">
+    <div id="end-kicker">EXPEDITION REPORT</div>
+    <h2 id="end-title">Expedition Complete</h2>
+    <p id="end-cause"></p>
+    <div id="end-stats"></div>
+    <div id="end-log-title">FINAL DISCOVERY LOG</div>
+    <ul id="end-log"></ul>
+    <button id="again" type="button">Fly again (R)</button>
+  </div>
+
+  <div id="help-screen" class="hidden">
+    <h2>Captain's handbook</h2>
+    <ul>
+      <li><b>Thrust</b> with WASD or the arrow keys. The Meridian drifts — brake with Space before you overshoot a world.</li>
+      <li><b>Scan</b> by holding E (or the mouse button) inside a site's scan ring. A finished scan opens its survey.</li>
+      <li><b>Survey actions</b> trade time and minerals: mine for minerals, study for data, refuel, repair, replenish air. Every action lets a little more oxygen slip away.</li>
+      <li><b>Fuel</b> burns while you thrust. Stations and cache planets sell fuel for minerals; plan each leg before you burn it.</li>
+      <li><b>Oxygen</b> drains with every sol. Verdant and ocean worlds and stations can refill your tanks.</li>
+      <li><b>Hazards</b>: the Shattered Choir bites hulls, the Maw of Sorrows pulls and burns, and the Widow's Pulse sips your air.</li>
+      <li><b>The Two Doors</b> wormhole pair crosses the sector in a blink — for a fee in hull and fuel.</li>
+      <li><b>Win</b> by charting 8 sites, then scanning the Heart of the Unlit at the sector's far edge.</li>
+    </ul>
+    <button id="help-close" type="button">Back to the helm (H)</button>
+  </div>
+
+  <div id="pause-screen" class="hidden">
+    <h2>Helm paused</h2>
+    <p>The Meridian holds station. Press P or Esc to resume.</p>
+  </div>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
