@@ -54,28 +54,50 @@ function closestPair(state) {
   return { pair: best, d: bestD };
 }
 
+function framePoints(points) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x - point.pad);
+    minY = Math.min(minY, point.y - point.pad);
+    maxX = Math.max(maxX, point.x + point.pad);
+    maxY = Math.max(maxY, point.y + point.pad);
+  }
+  const width = Math.max(1, maxX - minX);
+  const height = Math.max(1, maxY - minY);
+  return {
+    x: (minX + maxX) / 2,
+    y: (minY + maxY) / 2,
+    zoom: clamp(Math.min(1040 / width, 560 / height), 0.54, 0.98),
+  };
+}
+
 function coverScene(state) {
   const { pair, d } = closestPair(state);
   const [a, b] = pair;
   const scanTarget = a.ringed ? a : b.ringed ? b : a.kind === "planet" ? a : b;
   const other = scanTarget === a ? b : a;
-  const mx = (a.x + b.x) / 2;
-  const my = (a.y + b.y) / 2;
-  // The Meridian rides inside the scan ring, nose on the world she charts,
-  // with the second world of the pair sharing the frame.
   const toward = Math.atan2(other.y - scanTarget.y, other.x - scanTarget.x);
   const ship = state.ship;
-  ship.x = scanTarget.x + Math.cos(toward + 2.5) * (scanTarget.radius + 78);
-  ship.y = scanTarget.y + Math.sin(toward + 2.5) * (scanTarget.radius + 78);
+  const orbit = scanTarget.radius + 92;
+  ship.x = scanTarget.x + Math.cos(toward - 0.68) * orbit;
+  ship.y = scanTarget.y + Math.sin(toward - 0.68) * orbit;
   ship.heading = Math.atan2(scanTarget.y - ship.y, scanTarget.x - ship.x);
   ship.vx = Math.cos(ship.heading) * 124;
   ship.vy = Math.sin(ship.heading) * 124;
   state.shipSpeed = 124;
   ship.flare = 0.85;
   ship.thrust = 0.85;
-  state.camera.x = (mx + ship.x) / 2;
-  state.camera.y = (my + ship.y) / 2;
-  state.camera.zoom = clamp(1020 / d, 0.5, 0.95);
+  const framed = framePoints([
+    { x: a.x, y: a.y, pad: a.radius + 170 },
+    { x: b.x, y: b.y, pad: b.radius + 170 },
+    { x: ship.x, y: ship.y, pad: 120 },
+  ]);
+  state.camera.x = framed.x + 45;
+  state.camera.y = framed.y - 10;
+  state.camera.zoom = framed.zoom;
   state.scan.site = scanTarget;
   state.scan.progress = 0.62;
   state.sol = 9;
@@ -91,6 +113,7 @@ function coverScene(state) {
     [9, "closing on " + scanTarget.name + " — scan under way."],
   ]);
   exhaustTrail(state, 10);
+  state.shockwaves.push({ x: scanTarget.x, y: scanTarget.y, color: "#7cf2d3", radius: (scanTarget.radius + 120) * 0.62, maxRadius: scanTarget.radius + 190, speed: 260, life: 0.7, maxLife: 0.85 });
   state.floaters.push({ x: ship.x, y: ship.y - 60, text: "SCAN 62%", life: 2, maxLife: 2, color: "#7cf2d3" });
 }
 
@@ -98,14 +121,14 @@ function surveyScene(state, hooks) {
   const site = state.sites.find((s) => s.name === "Qirath") || state.sites[0];
   const ship = state.ship;
   ship.x = site.x - site.radius - 95;
-  ship.y = site.y + 55;
+  ship.y = site.y + 35;
   ship.heading = Math.atan2(site.y - ship.y, site.x - ship.x);
   ship.vx = 0;
   ship.vy = 0;
   ship.flare = 0.15;
-  state.camera.x = site.x - 40;
-  state.camera.y = site.y + 30;
-  state.camera.zoom = 0.92;
+  state.camera.x = site.x - 190;
+  state.camera.y = site.y + 10;
+  state.camera.zoom = 0.98;
   state.sol = 14;
   state.time = 13 * 45 + 10;
   stageResources(state, 54, 63, 84, 21, 38);
@@ -118,6 +141,8 @@ function surveyScene(state, hooks) {
     [13, "filled the air tanks at Thalune."],
     [14, "surveyed Qirath — crystal forests ring when struck. +5 data"],
   ]);
+  state.shockwaves.push({ x: site.x, y: site.y, color: "#7cf2d3", radius: site.radius + 70, maxRadius: site.radius + 180, speed: 260, life: 0.62, maxLife: 0.85 });
+  state.floaters.push({ x: site.x, y: site.y - site.radius - 56, text: "+5 DATA", life: 1.8, maxLife: 1.8, color: "#7cf2d3" });
   hooks.openSurveyFor(site);
 }
 
@@ -131,7 +156,7 @@ function mapScene(state) {
   for (const name of route) {
     const site = state.sites.find((s) => s.name === name);
     const last = state.trail[state.trail.length - 1];
-    state.trail.push({ x: (last.x + site.x) / 2 + 90, y: (last.y + site.y) / 2 - 70 });
+    state.trail.push({ x: (last.x + site.x) / 2 + 35, y: (last.y + site.y) / 2 - 25 });
     state.trail.push({ x: site.x, y: site.y });
   }
   const cinder = state.sites.find((s) => s.name === "Cindervale");
@@ -166,6 +191,7 @@ function endScene(state, hooks) {
     [26, "filled the air tanks at Auriga Deep, the last kind shore."],
     [27, "surveyed the Heart of the Unlit. The chart is whole. +12 data"],
   ]);
+  state.shockwaves.push({ x: heart.x, y: heart.y, color: "#ffe98a", radius: heart.radius + 120, maxRadius: heart.radius + 260, speed: 260, life: 0.8, maxLife: 0.85 });
   hooks.showEnd(true, "The Meridian came home with a chart of the whole dark — and the light at its heart, named at last.");
 }
 

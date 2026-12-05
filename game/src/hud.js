@@ -2,7 +2,8 @@
 // expedition objective, the discovery log, and the sector minimap.
 
 import { TAU, clamp, dist } from "./rng.js";
-import { SECTOR_RADIUS, chartedCount, HEART_UNLOCK } from "./world.js";
+import { SECTOR_RADIUS, chartedCount, HEART_UNLOCK, heartSite } from "./world.js";
+import { guidanceFor } from "./guidance.js";
 
 export function grabHud() {
   return {
@@ -20,6 +21,8 @@ export function grabHud() {
     data: document.getElementById("count-data"),
     charted: document.getElementById("count-charted"),
     objective: document.getElementById("objective-text"),
+    route: document.getElementById("objective-route"),
+    pips: document.getElementById("heart-pips"),
     sol: document.getElementById("sol-clock"),
     logList: document.getElementById("log-list"),
     prompt: document.getElementById("prompt"),
@@ -35,10 +38,17 @@ function setBar(fill, num, row, value, lowAt) {
 }
 
 export function objectiveLine(state) {
-  const charted = chartedCount(state.sites);
-  if (state.heartUnlocked) return "The Heart of the Unlit is open — fly to the sector's far edge and scan it.";
-  const left = HEART_UNLOCK - charted;
-  return "Chart " + left + " more site" + (left === 1 ? "" : "s") + " to unlock the Heart of the Unlit.";
+  return guidanceFor(state).headline;
+}
+
+function renderHeartPips(hud, guide) {
+  if (!hud.pips) return;
+  hud.pips.innerHTML = "";
+  for (let i = 0; i < HEART_UNLOCK; i++) {
+    const pip = document.createElement("span");
+    pip.className = "heart-pip" + (i < guide.pips ? " lit" : "") + (guide.unlocked ? " open" : "");
+    hud.pips.appendChild(pip);
+  }
 }
 
 export function updateHud(hud, state) {
@@ -49,7 +59,10 @@ export function updateHud(hud, state) {
   hud.minerals.textContent = String(Math.floor(res.minerals));
   hud.data.textContent = String(Math.floor(res.data));
   hud.charted.textContent = chartedCount(state.sites) + "/" + state.sites.length;
-  hud.objective.textContent = objectiveLine(state);
+  const guide = guidanceFor(state);
+  hud.objective.textContent = guide.headline;
+  if (hud.route) hud.route.textContent = guide.route;
+  renderHeartPips(hud, guide);
   hud.sol.textContent = "SOL " + state.sol + " · " + Math.round(state.shipSpeed) + " u/s";
 }
 
@@ -101,6 +114,18 @@ export function drawMinimap(hud, state) {
   ctx.strokeStyle = "rgba(140,170,255,0.4)";
   ctx.stroke();
 
+  const guide = guidanceFor(state);
+  if (guide.target) {
+    ctx.strokeStyle = guide.unlocked ? "rgba(255,233,138,0.75)" : "rgba(255,210,60,0.55)";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(cx + state.ship.x * scale, cx + state.ship.y * scale);
+    ctx.lineTo(cx + guide.target.x * scale, cx + guide.target.y * scale);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   for (const site of state.sites) {
     const x = cx + site.x * scale;
     const y = cx + site.y * scale;
@@ -108,7 +133,26 @@ export function drawMinimap(hud, state) {
     ctx.beginPath();
     ctx.arc(x, y, site.kind === "heart" ? 4 : 3, 0, TAU);
     ctx.fill();
+    if (site.firstLight && !site.scanned) {
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(x, y, 6.5, 0, TAU);
+      ctx.stroke();
+    }
   }
+
+  const heart = heartSite(state.sites);
+  if (heart) {
+    const hx = cx + heart.x * scale;
+    const hy = cx + heart.y * scale;
+    ctx.strokeStyle = state.heartUnlocked ? "rgba(255,233,138,0.9)" : "rgba(255,233,138,0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 7 + Math.sin(state.time * 3) * 1.4, 0, TAU);
+    ctx.stroke();
+  }
+
   const door = state.sites.find((s) => s.kind === "wormhole");
   if (door) {
     ctx.fillStyle = "#7cf2d3";

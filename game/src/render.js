@@ -2,8 +2,9 @@
 // starfield and nebulae, each site drawn as a place worth reaching, the
 // Meridian with her drive flare, scan rings, and the full sector chart.
 
-import { makeRng, TAU, clamp, dist } from "./rng.js";
-import { FLAVOR_ART, SECTOR_RADIUS, nearestUncharted } from "./world.js";
+import { makeRng, TAU, clamp } from "./rng.js";
+import { FLAVOR_ART, SECTOR_RADIUS, heartSite } from "./world.js";
+import { guidanceFor } from "./guidance.js";
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
@@ -18,6 +19,33 @@ function worldToScreen(state, x, y) {
 
 function onScreen(p, margin) {
   return p.x > -margin && p.x < VIEW_W + margin && p.y > -margin && p.y < VIEW_H + margin;
+}
+
+function drawAuroraVeils(ctx, state, t) {
+  const cam = state.camera;
+  const veils = [
+    { y: 132, amp: 26, width: 16, color: "rgba(70,220,190,0.07)", speed: 0.10, drift: 0.018 },
+    { y: 612, amp: 22, width: 14, color: "rgba(255,190,90,0.06)", speed: 0.13, drift: 0.025 },
+    { y: 286, amp: 30, width: 10, color: "rgba(130,105,255,0.05)", speed: 0.07, drift: 0.011 },
+  ];
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineCap = "round";
+  for (const veil of veils) {
+    ctx.strokeStyle = veil.color;
+    ctx.shadowColor = veil.color;
+    ctx.shadowBlur = 22;
+    ctx.lineWidth = veil.width;
+    ctx.beginPath();
+    for (let x = -80; x <= VIEW_W + 80; x += 80) {
+      const wave = Math.sin(x * 0.006 + t * veil.speed + cam.x * veil.drift) * veil.amp;
+      const y = veil.y + wave + Math.cos(x * 0.0025 - cam.y * veil.drift) * 18;
+      if (x === -80) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------- background ----------
@@ -39,6 +67,8 @@ function drawBackground(ctx, state, t) {
     ctx.arc(p.x, p.y, r, 0, TAU);
     ctx.fill();
   }
+
+  drawAuroraVeils(ctx, state, t);
 
   for (const layer of state.starLayers) {
     for (const star of layer.stars) {
@@ -344,6 +374,45 @@ function drawHeart(ctx, site, x, y, t, unlocked) {
   ctx.stroke();
 }
 
+function drawPlanetAura(ctx, site, x, y, r, t) {
+  const art = FLAVOR_ART[site.flavor];
+  const breathe = 1 + Math.sin(t * 1.3 + site.seed * 0.01) * 0.05;
+  const glowR = r * 2.35 * breathe;
+  const g = ctx.createRadialGradient(x, y, r * 0.4, x, y, glowR);
+  g.addColorStop(0, site.scanned ? "rgba(124,242,211,0.20)" : "rgba(255,210,60,0.16)");
+  g.addColorStop(0.55, art.accent + "22");
+  g.addColorStop(1, "rgba(4,6,15,0)");
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, glowR, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSignalPings(ctx, site, x, y, scanR, t) {
+  if (site.scanned) {
+    ctx.strokeStyle = "rgba(124,242,211,0.20)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, scanR * 0.82, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+  const phase = (t * 0.42 + (site.seed % 97) / 97) % 1;
+  const pingR = scanR * (0.30 + phase * 0.70);
+  ctx.strokeStyle = "rgba(255,210,60," + (0.34 * (1 - phase)).toFixed(3) + ")";
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(x, y, pingR, 0, TAU);
+  ctx.stroke();
+  ctx.fillStyle = "rgba(255,233,138,0.9)";
+  ctx.beginPath();
+  ctx.arc(x + Math.cos(phase * TAU) * pingR, y + Math.sin(phase * TAU) * pingR, 2.6, 0, TAU);
+  ctx.fill();
+}
+
 function drawSite(ctx, state, site, t) {
   const p = worldToScreen(state, site.x, site.y);
   const r = site.radius * state.camera.zoom;
@@ -353,6 +422,7 @@ function drawSite(ctx, state, site, t) {
   }
 
   if (site.kind === "planet") {
+    drawPlanetAura(ctx, site, p.x, p.y, r, t);
     shadeSphere(ctx, p.x, p.y, r, FLAVOR_ART[site.flavor], -0.85);
     drawPlanetDetails(ctx, site, p.x, p.y, r, t);
   } else if (site.kind === "station") {
@@ -381,6 +451,9 @@ function drawSite(ctx, state, site, t) {
   ctx.arc(p.x, p.y, scanR, 0, TAU);
   ctx.stroke();
   ctx.setLineDash([]);
+  drawSignalPings(ctx, site, p.x, p.y, scanR, t);
+
+  if (state.mode === "title") return;
 
   // Name plate.
   ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
@@ -504,19 +577,52 @@ function drawScanRing(ctx, state, t) {
   if (!scan.site) return;
   const p = worldToScreen(state, scan.site.x, scan.site.y);
   const r = (scan.site.radius + 120) * state.camera.zoom;
+  const sweep = -Math.PI / 2 + TAU * scan.progress;
+  const sp = worldToScreen(state, state.ship.x, state.ship.y);
+
+  ctx.strokeStyle = "rgba(124,242,211,0.18)";
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, -Math.PI / 2, sweep);
+  ctx.stroke();
+
   ctx.strokeStyle = "#7cf2d3";
   ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, r, -Math.PI / 2, -Math.PI / 2 + TAU * scan.progress);
+  ctx.arc(p.x, p.y, r, -Math.PI / 2, sweep);
   ctx.stroke();
-  ctx.strokeStyle = "rgba(124,242,211,0.5)";
+
+  ctx.strokeStyle = "rgba(234,255,246,0.85)";
   ctx.lineWidth = 2;
-  const sweep = -Math.PI / 2 + TAU * scan.progress;
-  const sp = worldToScreen(state, state.ship.x, state.ship.y);
+  for (let i = 0; i <= 12; i++) {
+    const a = -Math.PI / 2 + (i / 12) * TAU;
+    const lit = i / 12 <= scan.progress;
+    ctx.globalAlpha = lit ? 0.95 : 0.25;
+    ctx.beginPath();
+    ctx.moveTo(p.x + Math.cos(a) * (r - 9), p.y + Math.sin(a) * (r - 9));
+    ctx.lineTo(p.x + Math.cos(a) * (r + 9), p.y + Math.sin(a) * (r + 9));
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  const beamEnd = { x: p.x + Math.cos(sweep) * r, y: p.y + Math.sin(sweep) * r };
+  ctx.strokeStyle = "rgba(124,242,211,0.55)";
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(sp.x, sp.y);
-  ctx.lineTo(p.x + Math.cos(sweep) * r, p.y + Math.sin(sweep) * r);
+  ctx.lineTo(beamEnd.x, beamEnd.y);
   ctx.stroke();
+
+  ctx.fillStyle = "#eafff6";
+  for (let i = 0; i < 4; i++) {
+    const frac = (t * 1.7 + i / 4) % 1;
+    ctx.globalAlpha = 0.35 + frac * 0.6;
+    ctx.beginPath();
+    ctx.arc(sp.x + (beamEnd.x - sp.x) * frac, sp.y + (beamEnd.y - sp.y) * frac, 2.2 + frac * 2.2, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
   ctx.font = "800 16px 'Segoe UI', system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.fillStyle = "#eafff6";
@@ -525,27 +631,93 @@ function drawScanRing(ctx, state, t) {
 
 function drawCompass(ctx, state) {
   if (state.mode !== "play" || state.scan.site) return;
-  const target = nearestUncharted(state.sites, state.ship.x, state.ship.y);
-  if (!target) return;
+  const guide = guidanceFor(state);
+  const target = guide.target;
+  if (!target || guide.gap <= 2) return;
   const p = worldToScreen(state, state.ship.x, state.ship.y);
   const a = Math.atan2(target.y - state.ship.y, target.x - state.ship.x);
-  const d = dist(state.ship.x, state.ship.y, target.x, target.y);
+  const arrowX = p.x + Math.cos(a) * 78;
+  const arrowY = p.y + Math.sin(a) * 78;
   ctx.save();
-  ctx.translate(p.x + Math.cos(a) * 74, p.y + Math.sin(a) * 74);
+  ctx.translate(arrowX, arrowY);
   ctx.rotate(a);
-  ctx.fillStyle = "#ffd23c";
+  ctx.fillStyle = guide.unlocked ? "#ffe98a" : "#ffd23c";
   ctx.beginPath();
-  ctx.moveTo(13, 0);
-  ctx.lineTo(-8, -8);
+  ctx.moveTo(15, 0);
+  ctx.lineTo(-9, -9);
   ctx.lineTo(-4, 0);
-  ctx.lineTo(-8, 8);
+  ctx.lineTo(-9, 9);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
+  const label = target.name + " · " + Math.round(guide.gap) + "u to ring";
   ctx.font = "700 13px 'Segoe UI', system-ui, sans-serif";
+  const w = ctx.measureText(label).width + 16;
+  ctx.fillStyle = "rgba(8,12,28,0.78)";
+  ctx.beginPath();
+  ctx.roundRect(arrowX - w / 2, arrowY - 42, w, 22, 6);
+  ctx.fill();
   ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(255,233,138,0.95)";
-  ctx.fillText(target.name + " · " + Math.round(d) + "u", p.x + Math.cos(a) * 74, p.y + Math.sin(a) * 74 - 24);
+  ctx.fillStyle = "rgba(255,233,138,0.98)";
+  ctx.fillText(label, arrowX, arrowY - 27);
+}
+
+function drawEdgeGuide(ctx, state, site, label, color) {
+  if (!site) return;
+  const p = worldToScreen(state, site.x, site.y);
+  if (onScreen(p, 70)) return;
+  const inset = 58;
+  const x = clamp(p.x, inset, VIEW_W - inset);
+  const y = clamp(p.y, inset + 54, VIEW_H - inset);
+  const a = Math.atan2(p.y - y, p.x - x);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(a);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(18, 0);
+  ctx.lineTo(-10, -10);
+  ctx.lineTo(-5, 0);
+  ctx.lineTo(-10, 10);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.font = "800 12.5px 'Segoe UI', system-ui, sans-serif";
+  const w = ctx.measureText(label).width + 16;
+  ctx.fillStyle = "rgba(8,12,28,0.82)";
+  ctx.beginPath();
+  ctx.roundRect(clamp(x - w / 2, 8, VIEW_W - w - 8), clamp(y + 16, 8, VIEW_H - 34), w, 22, 6);
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.fillText(label, clamp(x, w / 2 + 8, VIEW_W - w / 2 - 8), clamp(y + 31, 24, VIEW_H - 18));
+}
+
+function drawEdgeGuides(ctx, state) {
+  if (state.mode !== "play") return;
+  const guide = guidanceFor(state);
+  if (guide.target) {
+    drawEdgeGuide(ctx, state, guide.target, guide.target.name + " · " + Math.round(guide.gap) + "u", guide.unlocked ? "#ffe98a" : "#ffd23c");
+  }
+  const heart = heartSite(state.sites);
+  if (heart && state.heartUnlocked && guide.target !== heart) {
+    drawEdgeGuide(ctx, state, heart, "Heart of the Unlit", "#ffe98a");
+  }
+}
+
+function drawShockwaves(ctx, state) {
+  for (const wave of state.shockwaves || []) {
+    const p = worldToScreen(state, wave.x, wave.y);
+    if (!onScreen(p, wave.radius + 40)) continue;
+    const frac = clamp(wave.life / wave.maxLife, 0, 1);
+    ctx.strokeStyle = wave.color;
+    ctx.globalAlpha = frac * 0.75;
+    ctx.lineWidth = 3 + frac * 3;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, wave.radius, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawParticles(ctx, state) {
@@ -574,6 +746,38 @@ function drawFloaters(ctx, state) {
 }
 
 // ---------- the sector chart (M) ----------
+
+function chooseMapLabel(ctx, p, label, placedLabels, blockers) {
+  const w = ctx.measureText(label).width;
+  const candidates = [
+    { x: p.x + 13, y: p.y + 4 },
+    { x: p.x - w - 13, y: p.y + 4 },
+    { x: p.x - w / 2, y: p.y - 14 },
+    { x: p.x - w / 2, y: p.y + 24 },
+    { x: p.x + 13, y: p.y - 12 },
+    { x: p.x - w - 13, y: p.y + 22 },
+    { x: p.x + 13, y: p.y + 24 },
+    { x: p.x - w - 13, y: p.y - 12 },
+  ];
+  const boxes = placedLabels.concat(blockers || []);
+  let best = candidates[0];
+  let bestScore = Infinity;
+  for (const spot of candidates) {
+    const out = spot.x < 24 || spot.x + w > VIEW_W - 330 || spot.y < 88 || spot.y > VIEW_H - 24;
+    let clashes = 0;
+    for (const box of boxes) {
+      const boxH = box.h || 16;
+      if (spot.x < box.x + box.w && spot.x + w > box.x && spot.y - 12 < box.y + boxH && spot.y + 4 > box.y) clashes += 1;
+    }
+    const score = clashes * 10 + (out ? 4 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = spot;
+    }
+    if (score === 0) break;
+  }
+  return { x: clamp(best.x, 24, VIEW_W - 330 - w), y: clamp(best.y, 88, VIEW_H - 24), w };
+}
 
 export function drawStarchart(ctx, state, t) {
   ctx.fillStyle = "rgba(4,7,18,0.96)";
@@ -606,8 +810,8 @@ export function drawStarchart(ctx, state, t) {
 
   // Course trail.
   if (state.trail.length > 1) {
-    ctx.strokeStyle = "rgba(157,184,255,0.55)";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(157,184,255,0.34)";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     state.trail.forEach((pt, i) => {
       const p = toMap(pt.x, pt.y);
@@ -642,7 +846,13 @@ export function drawStarchart(ctx, state, t) {
   ctx.fillText("ENTRY BEACON", home.x + 9, home.y + 4);
 
   // Sites, with labels nudged apart where neighbours crowd.
-  const placedLabels = [];
+  const placedLabels = [
+    { x: home.x + 9, y: home.y - 8, w: 105, h: 16 },
+  ];
+  const labelBlockers = state.sites.map((site) => {
+    const p = toMap(site.x, site.y);
+    return { x: p.x - 11, y: p.y - 11, w: 22, h: 22 };
+  });
   for (const site of state.sites) {
     const p = toMap(site.x, site.y);
     const art = FLAVOR_ART[site.flavor];
@@ -657,18 +867,17 @@ export function drawStarchart(ctx, state, t) {
     ctx.stroke();
     ctx.font = "700 13.5px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = site.scanned ? "#c8fff0" : "#ffe98a";
-    const label = site.kind === "heart" && !state.heartUnlocked ? "Heart of the Unlit (sealed)" : site.name;
-    const lw = ctx.measureText(label).width;
-    let lx = p.x + 13;
-    let ly = p.y + 4;
-    if (lx + lw > VIEW_W - 320) lx = p.x - lw - 13;
-    for (let tries = 0; tries < 4; tries++) {
-      const clash = placedLabels.some((b) => lx < b.x + b.w && lx + lw > b.x && Math.abs(ly - b.y) < 15);
-      if (!clash) break;
-      ly += 16;
-    }
-    placedLabels.push({ x: lx, y: ly, w: lw });
-    ctx.fillText(label, lx, ly);
+    const label = site.kind === "heart" && !state.heartUnlocked ? "Heart of the Unlit (sealed)" : site.name + (site.firstLight && !site.scanned ? " · first light" : "");
+    const spot = chooseMapLabel(ctx, p, label, placedLabels, labelBlockers);
+    placedLabels.push({ x: spot.x, y: spot.y - 12, w: spot.w, h: 16 });
+    ctx.strokeStyle = "rgba(190,210,255,0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(spot.x < p.x ? spot.x + spot.w : spot.x, spot.y - 4);
+    ctx.stroke();
+    ctx.fillStyle = site.scanned ? "#c8fff0" : "#ffe98a";
+    ctx.fillText(label, spot.x, spot.y);
   }
 
   // The Meridian.
@@ -687,7 +896,14 @@ export function drawStarchart(ctx, state, t) {
   ctx.restore();
   ctx.font = "800 13px 'Segoe UI', system-ui, sans-serif";
   ctx.fillStyle = "#ffffff";
-  ctx.fillText("SV MERIDIAN", sp.x + 14, sp.y - 8);
+  const shipLabel = chooseMapLabel(ctx, sp, "SV MERIDIAN", placedLabels, labelBlockers);
+  ctx.strokeStyle = "rgba(255,255,255,0.4)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sp.x, sp.y);
+  ctx.lineTo(shipLabel.x < sp.x ? shipLabel.x + shipLabel.w : shipLabel.x, shipLabel.y - 4);
+  ctx.stroke();
+  ctx.fillText("SV MERIDIAN", shipLabel.x, shipLabel.y);
 
   // Legend panel.
   const lx = VIEW_W - 300;
@@ -737,12 +953,14 @@ export function drawScene(ctx, state, t) {
   if (state.mode !== "title") drawTrail(ctx, state);
   for (const site of state.sites) drawSite(ctx, state, site, t);
   drawParticles(ctx, state);
+  drawShockwaves(ctx, state);
   if (state.mode === "play" || state.mode === "survey") {
     drawScanRing(ctx, state, t);
     drawFloaters(ctx, state);
   }
   if (state.mode !== "title") drawShip(ctx, state, t);
   drawCompass(ctx, state);
+  drawEdgeGuides(ctx, state);
 
   // Low-resource vignette pulse.
   const res = state.resources;

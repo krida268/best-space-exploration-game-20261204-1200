@@ -68,6 +68,44 @@ const RING_BANDS = {
   4: [4050, 5050],
 };
 
+export const ENTRY_BEACON = { x: 0, y: 260 };
+
+function placeFirstLight(sites, rng) {
+  const candidates = sites.filter((site) => site.ring === 1 && site.kind === "planet");
+  if (candidates.length === 0) return;
+  const chosen = pick(rng, candidates);
+  const offsets = [];
+  for (const side of [-1, 1]) {
+    for (const dx of [255, 305, 355]) {
+      for (const dy of [215, 250, 285]) {
+        offsets.push({ x: ENTRY_BEACON.x + side * (dx + range(rng, -12, 12)), y: ENTRY_BEACON.y + dy + range(rng, -8, 8) });
+      }
+    }
+  }
+  let best = offsets[0];
+  let bestScore = -Infinity;
+  for (const spot of offsets) {
+    const nearest = Math.min(...sites.filter((site) => site !== chosen).map((site) => Math.hypot(site.x - spot.x, site.y - spot.y)));
+    const beaconGap = Math.hypot(spot.x - ENTRY_BEACON.x, spot.y - ENTRY_BEACON.y);
+    const screenX = 640 + (spot.x - ENTRY_BEACON.x);
+    const screenY = 360 + (spot.y - ENTRY_BEACON.y);
+    let hudPenalty = 0;
+    if (screenY > 625) hudPenalty += (screenY - 625) * 1.4;
+    if (screenX < 340 && screenY > 585) hudPenalty += 90;
+    if (screenX > 945 && screenY > 450) hudPenalty += 90;
+    const score = Math.min(nearest, 760) - Math.abs(beaconGap - 470) * 0.18 - hudPenalty;
+    if (score > bestScore) {
+      bestScore = score;
+      best = spot;
+    }
+  }
+  chosen.x = best.x;
+  chosen.y = best.y;
+  chosen.homeX = best.x;
+  chosen.homeY = best.y;
+  chosen.firstLight = true;
+}
+
 // Planet body sizes and palette seeds per flavor, read by the renderer.
 export const FLAVOR_ART = {
   verdant: { radius: 64, base: "#3fae6a", light: "#b9f2c0", dark: "#14532d", accent: "#e8d98a" },
@@ -128,6 +166,7 @@ function placeSites(rng) {
       orbitPhase: range(rng, 0, TAU),
     });
   });
+  placeFirstLight(sites, rng);
   // The wormhole's far door: a second mouth mirrored across the sector.
   const door = sites.find((s) => s.kind === "wormhole");
   door.twinX = -door.x * 0.82;
@@ -200,12 +239,13 @@ export function chartedCount(sites) {
   return sites.filter((s) => s.scanned).length;
 }
 
-// The nearest site the captain has not charted yet, for the compass arrow.
-export function nearestUncharted(sites, x, y) {
+// The nearest site the captain can usefully chase next, for guidance.
+export function nearestUncharted(sites, x, y, includeLocked = false) {
   let best = null;
   let bestD = Infinity;
   for (const s of sites) {
     if (s.scanned) continue;
+    if (s.locked && !includeLocked) continue;
     const dx = s.x - x;
     const dy = s.y - y;
     const d = dx * dx + dy * dy;

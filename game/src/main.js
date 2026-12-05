@@ -8,7 +8,8 @@ import { createShip, updateShip, updateWorldMotion, shipSpeed } from "./ship.js"
 import { createInput, readHelm, wasPressed, endFrame } from "./input.js";
 import { drawScene } from "./render.js";
 import { grabHud, updateHud, renderLog, drawMinimap, showPrompt, showToast, hideToast, siteInScanRange } from "./hud.js";
-import { updateScan, completeScan, applyAction, openSurvey, closeSurvey } from "./survey.js";
+import { updateScan, completeScan, applyAction, openSurvey, closeSurvey, surveyActions } from "./survey.js";
+import { firstLightBrief, guidanceFor, milestoneText } from "./guidance.js";
 import { createAudio } from "./audio.js";
 import { applyShot } from "./shots.js";
 
@@ -61,6 +62,7 @@ function newExpedition(seed) {
     log: [],
     particles: [],
     floaters: [],
+    shockwaves: [],
     trail: [],
     scan: { site: null, progress: 0 },
     surveySite: null,
@@ -98,6 +100,19 @@ function burst(x, y, color, count) {
   }
 }
 
+function addShockwave(x, y, color, maxRadius) {
+  state.shockwaves.push({
+    x,
+    y,
+    color: color || "#7cf2d3",
+    radius: 18,
+    maxRadius: maxRadius || 180,
+    speed: 260,
+    life: 0.85,
+    maxLife: 0.85,
+  });
+}
+
 function setMode(mode) {
   state.mode = mode;
   titleScreen.classList.toggle("hidden", mode !== "title");
@@ -127,6 +142,8 @@ function onSurveyAction(actionId) {
   audio.action();
   logEvent(result.text, result.warn);
   addFloater(site.x, site.y - site.radius - 30, result.floater, result.warn ? "#ff8a7c" : "#7cf2d3");
+  burst(site.x, site.y, result.warn ? "#ff8a7c" : "#ffd23c", 12);
+  addShockwave(site.x, site.y, result.warn ? "#ff8a7c" : "#7cf2d3", site.radius + 96);
   openSurvey(state, site, surveyEls, onSurveyAction, () => {
     audio.click();
     setMode("play");
@@ -203,7 +220,11 @@ function checkEndings() {
 function onScanDone(site) {
   const result = completeScan(state, site);
   audio.discovery();
-  burst(site.x, site.y, "#7cf2d3", 26);
+  burst(site.x, site.y, "#7cf2d3", 30);
+  addShockwave(site.x, site.y, site.kind === "heart" ? "#ffe98a" : "#7cf2d3", site.radius + 190);
+  if (result.gained) {
+    addFloater(site.x, site.y - site.radius - 56, "+" + result.gained + " DATA", "#7cf2d3");
+  }
   if (site.kind === "heart") {
     logEvent("surveyed the Heart of the Unlit. The chart is whole. +" + result.gained + " data");
     showEnd(true, "The Meridian came home with a chart of the whole dark — and the light at its heart, named at last.");
@@ -211,12 +232,17 @@ function onScanDone(site) {
   }
   if (result.first) {
     logEvent("surveyed " + site.name + " — " + site.finding.split(".")[0].toLowerCase() + ". +" + result.gained + " data");
-    showToast(hud, "Charted: " + site.name + "  (+" + result.gained + " data)");
-    toastUntil = state.time + 2.6;
+    const mile = milestoneText(result.charted, result.unlockedNow);
+    if (mile) logEvent(mile, false);
     if (result.unlockedNow) {
-      logEvent("eight sites charted — the Heart of the Unlit stands open.", false);
       showToast(hud, "The Heart of the Unlit is open!");
       toastUntil = state.time + 3.4;
+    } else if (result.charted === 7 && mile) {
+      showToast(hud, mile);
+      toastUntil = state.time + 3.2;
+    } else {
+      showToast(hud, "Charted: " + site.name + "  (+" + result.gained + " data)");
+      toastUntil = state.time + 2.6;
     }
   } else {
     showToast(hud, "Surveying " + site.name);
@@ -269,8 +295,11 @@ function updateFlight(dt) {
     if (scanState === "done") onScanDone(near);
     if (scanState === "sealed") {
       showPrompt(hud, "The Heart is sealed — chart " + (HEART_UNLOCK - chartedCount(state.sites)) + " more sites");
+    } else if (scanState === "fading" && state.scan.site) {
+      showPrompt(hud, "Scan fading — return to " + state.scan.site.name + "'s ring");
     } else if (state.mode === "play" && near && state.scan.progress === 0) {
-      showPrompt(hud, near.scanned ? "Hold E to survey " + near.name : "Hold E to scan " + near.name);
+      const verb = near.scanned ? "survey" : "scan";
+      showPrompt(hud, state.shipSpeed > 95 ? "Brake with Space, then hold E to " + verb + " " + near.name : "Hold E to " + verb + " " + near.name);
     } else if (state.mode === "play") {
       showPrompt(hud, null);
     }
@@ -308,6 +337,11 @@ function updateParticles(dt) {
     pt.life -= dt;
   }
   state.particles = state.particles.filter((pt) => pt.life > 0);
+  for (const wave of state.shockwaves) {
+    wave.radius = Math.min(wave.maxRadius, wave.radius + wave.speed * dt);
+    wave.life -= dt;
+  }
+  state.shockwaves = state.shockwaves.filter((wave) => wave.life > 0);
   for (const f of state.floaters) {
     f.y -= 22 * dt;
     f.life -= dt;
@@ -325,6 +359,15 @@ function handleKeys() {
   if (state.mode === "end") {
     if (wasPressed(input, "r") || wasPressed(input, "enter")) restart();
     return;
+  }
+  if (state.mode === "survey" && state.surveySite) {
+    const actions = surveyActions(state, state.surveySite);
+    for (let i = 0; i < actions.length && i < 6; i++) {
+      if (wasPressed(input, String(i + 1)) && actions[i].enabled) {
+        onSurveyAction(actions[i].id);
+        break;
+      }
+    }
   }
   if (wasPressed(input, "m")) {
     if (state.mode === "play") setMode("map");
@@ -355,9 +398,10 @@ function startFlight() {
   state.camera.y = state.ship.y;
   state.camera.zoom = 1;
   setMode("play");
-  logEvent("the Meridian crossed the entry beacon. The Reaches lie ahead.");
-  showToast(hud, "Chart 8 sites to unlock the Heart of the Unlit");
-  toastUntil = state.time + 3.2;
+  const guide = guidanceFor(state);
+  logEvent("the Meridian crossed the entry beacon. " + firstLightBrief(state));
+  showToast(hud, guide.target ? "First light: " + guide.target.name + " — hold E in its ring" : "Chart 8 sites to unlock the Heart of the Unlit");
+  toastUntil = state.time + 3.4;
 }
 
 function restart() {

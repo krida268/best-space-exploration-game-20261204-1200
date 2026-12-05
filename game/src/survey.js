@@ -23,6 +23,14 @@ const KIND_LABELS = {
 export function updateScan(state, helm, site, dt) {
   const scan = state.scan;
   if (!site || !helm.scan) {
+    if (scan.site && scan.progress > 0) {
+      scan.progress = clamp(scan.progress - dt / (SCAN_SECONDS * 1.5), 0, 1);
+      if (scan.progress <= 0) {
+        scan.site = null;
+        return null;
+      }
+      return "fading";
+    }
     scan.site = null;
     scan.progress = 0;
     return null;
@@ -228,20 +236,20 @@ export function openSurvey(state, site, els, onAction, onClose) {
   }
 
   els.actions.innerHTML = "";
-  for (const action of surveyActions(state, site)) {
+  surveyActions(state, site).forEach((action, index) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.disabled = !action.enabled;
-    btn.textContent = action.label;
+    btn.textContent = (index + 1) + " · " + action.label;
     const cost = document.createElement("span");
     cost.className = "cost";
     cost.textContent = action.cost;
     btn.appendChild(cost);
     btn.addEventListener("click", () => onAction(action.id));
     els.actions.appendChild(btn);
-  }
+  });
 
-  els.note.textContent = "Each action passes time — oxygen slips by " + ACTION_OXYGEN_COST + ".";
+  els.note.textContent = "Keys 1–6 choose an action. Each action passes time — oxygen slips by " + ACTION_OXYGEN_COST + ".";
   els.close.onclick = onClose;
   els.panel.classList.remove("hidden");
 }
