@@ -6,7 +6,7 @@
 
 A space exploration game for the browser. You captain the survey vessel SV Meridian into a dark sector of sixteen uncharted sites — verdant and volcanic worlds, a derelict waystation, a shattered asteroid choir, a comet, a pulsar, a wormhole road, a black hole, and, sealed at the far edge, the Heart of the Unlit.
 
-Fly with real drift: thrust burns fuel, braking costs fuel too, and oxygen slips away with every sol. Scan a site to chart it, then spend what it offers — mine minerals, study for data, draw fuel caches, refuel, repair, replenish air — knowing every action passes time. Chart eight sites to unseal the Heart, then reach it and scan it to complete the expedition. Run dry, run out of air, or break the hull, and the Reaches keep you.
+Fly with real drift: thrust burns fuel, braking costs fuel too, and oxygen slips away with every sol. Your first world — the expedition's "first light" — is already in view from the entry beacon, and the gold compass, objective route line, and Heart-seal pips always state the next useful move. Scan a site to chart it, then spend what it offers — mine minerals, study for data, draw fuel caches, refuel, repair, replenish air — knowing every action passes time. Chart eight sites to unseal the Heart, then reach it and scan it to complete the expedition. Run dry, run out of air, or break the hull, and the Reaches keep you.
 
 ## Play offline
 
@@ -24,6 +24,7 @@ Then visit `http://localhost:8080`. The game is plain static files with no build
 - Thrust: WASD or arrow keys
 - Brake: Space or Shift
 - Scan: hold E (or hold the mouse button) inside a site's scan ring
+- Survey actions: click, or press 1–6
 - Sector chart: M
 - Pause: P or Esc
 - Help: H
