@@ -37,6 +37,8 @@
     <div id="objective">
       <div id="objective-title">EXPEDITION ORDERS</div>
       <div id="objective-text">Chart 8 sites to unlock the Heart of the Unlit.</div>
+      <div id="heart-pips" aria-label="Heart unlock progress"></div>
+      <div id="objective-route">First light: follow the gold compass.</div>
       <div id="sol-clock">SOL 1</div>
     </div>
 
@@ -50,7 +52,7 @@
       <canvas id="minimap" width="196" height="196"></canvas>
     </div>
 
-    <div id="controls-hint">WASD thrust &middot; SPACE brake &middot; hold E scan &middot; M chart &middot; H help</div>
+    <div id="controls-hint">WASD thrust &middot; SPACE brake &middot; hold E scan &middot; 1–6 survey &middot; M chart &middot; H help</div>
     <div id="prompt" class="hidden"></div>
     <div id="toast" class="hidden"></div>
   </div>
@@ -76,16 +78,27 @@
     <p class="title-blurb">A dark sector waits beyond the last beacon. Fly the Meridian
       from world to world: scan what you find, mine what you need, and mind your
       fuel and air — the chart only rewards captains who come back.</p>
+    <div class="title-steps" aria-label="First minute">
+      <span><b>1</b> Follow the gold compass</span>
+      <span><b>2</b> Hold E inside the ring</span>
+      <span><b>3</b> Spend minerals, guard air</span>
+    </div>
+    <div class="title-chips">
+      <span>16 sites</span>
+      <span>8 to unseal the Heart</span>
+      <span>1 light at the edge</span>
+    </div>
     <div class="title-controls">
       <span><b>WASD / Arrows</b> thrust</span>
       <span><b>Space</b> brake</span>
       <span><b>Hold E</b> scan a site</span>
+      <span><b>1–6</b> survey actions</span>
       <span><b>M</b> sector chart</span>
       <span><b>P</b> pause</span>
       <span><b>H</b> help</span>
     </div>
-    <button id="launch" type="button">Launch expedition</button>
-    <div class="title-foot">Chart 8 sites to unlock the Heart of the Unlit, then reach it.</div>
+    <button id="launch" type="button">Launch — first light ahead</button>
+    <div class="title-foot">Your first world is already in view. Chart it, then push outward.</div>
   </div>
 
   <div id="end-screen" class="hidden">
