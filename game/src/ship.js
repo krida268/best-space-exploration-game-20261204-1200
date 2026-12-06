@@ -14,6 +14,13 @@ export const SHIP = {
   radius: 16,
 };
 
+// The Maw may tug hard, but never harder than the drive can answer: its
+// pull is held under full thrust so a captain who finishes a survey scan
+// inside the ring can always burn back out. While the survey panel is
+// open, station-keeping thrusters cancel almost all of the tug.
+const MAW_PULL_CEILING = 175;
+const SURVEY_STATION_SHARE = 0.02;
+
 export function createShip() {
   return {
     x: 0,
@@ -59,11 +66,14 @@ export function updateShip(state, helm, dt) {
   for (const site of state.sites) {
     const d = dist(ship.x, ship.y, site.x, site.y);
     if (site.kind === "blackhole" && d < 520) {
-      const pull = 260 * (1 - d / 520) + 30;
+      const rawTug = 260 * (1 - d / 520) + 30;
+      const cappedTug = Math.min(rawTug, MAW_PULL_CEILING);
+      const surveying = state.mode === "survey";
+      const pull = surveying ? cappedTug * SURVEY_STATION_SHARE : cappedTug;
       const a = Math.atan2(site.y - ship.y, site.x - ship.x);
       ax += Math.cos(a) * pull;
       ay += Math.sin(a) * pull;
-      if (d < site.radius + 90) {
+      if (d < site.radius + 90 && !surveying) {
         events.hullDamage += 7 * dt;
         events.hazard = "gravity";
       }

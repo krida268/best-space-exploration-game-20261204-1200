@@ -18,12 +18,31 @@ export function scanGapTo(site, x, y) {
   return Math.max(0, dist(x, y, site.x, site.y) - site.radius - 120);
 }
 
-// A site can put fuel back in the tanks if it holds a cache, runs a dock,
-// or is a planet willing to trade for minerals the captain actually has.
+// A site can put fuel back in the tanks if it holds a cache, or if a
+// refuel there is actually payable: each +30 costs 4 minerals and can be
+// bought again, and minerals still in the site's ground count toward
+// the price. A dock with nothing to pay with restores nothing.
 export function canRefuelAt(state, site) {
   if (site.fuelCache > 0) return true;
-  if (site.services) return true;
-  return site.kind === "planet" && state.resources.minerals >= 4;
+  if (!site.services && site.kind !== "planet") return false;
+  return state.resources.minerals + site.mineralsLeft >= 4;
+}
+
+// Fuel one stop at this site truly restores: the cache draw, plus every
+// 4-mineral refuel the captain can pay for, never past a full tank.
+export function refuelYieldAt(state, site, fuelLeft) {
+  let room = Math.max(0, 100 - fuelLeft);
+  let gained = 0;
+  if (site.fuelCache > 0) {
+    const draw = Math.min(site.fuelCache, room);
+    gained += draw;
+    room -= draw;
+  }
+  if (site.services || site.kind === "planet") {
+    const payable = Math.floor((state.resources.minerals + site.mineralsLeft) / 4);
+    gained += Math.min(room, payable * 30);
+  }
+  return gained;
 }
 
 export function nearestRefuelSite(state, x, y) {
@@ -87,7 +106,7 @@ export function planRoute(state) {
     y = site.y;
     visited.add(site.id);
     if (kind === "refuel") {
-      fuelLeft = Math.min(100, fuelLeft + 30);
+      fuelLeft = Math.min(100, fuelLeft + refuelYieldAt(state, site, fuelLeft));
       refuelStops += 1;
     }
   };
@@ -96,9 +115,12 @@ export function planRoute(state) {
   for (let i = 0; i < maxSurveyLegs; i++) {
     const next = nearestFrom(uncharted, x, y, visited);
     if (!next) break;
-    if (fuelForLeg(scanGapTo(next, x, y)) > fuelLeft) {
+    // Splice refuel stops until the leg is covered; one stop may not be
+    // enough when its yield is small, so allow up to three in a row.
+    for (let splice = 0; splice < 3 && fuelForLeg(scanGapTo(next, x, y)) > fuelLeft; splice++) {
       const haven = nearestFrom(state.sites.filter((s) => canRefuelAt(state, s)), x, y, visited);
-      if (haven && haven !== next) pushLeg(haven, "refuel");
+      if (!haven || haven === next) break;
+      pushLeg(haven, "refuel");
     }
     pushLeg(next, "survey");
   }
