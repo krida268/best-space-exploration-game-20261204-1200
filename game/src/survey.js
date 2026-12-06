@@ -4,6 +4,7 @@
 
 import { clamp } from "./rng.js";
 import { chartedCount, HEART_UNLOCK } from "./world.js";
+import { revealIntel } from "./route.js";
 
 export const SCAN_SECONDS = 1.7;
 export const ACTION_OXYGEN_COST = 2.5; // every survey action takes time
@@ -54,14 +55,17 @@ export function updateScan(state, helm, site, dt) {
 }
 
 // Chart a site: log the discovery, pay the first-scan data, unseal the Heart
-// when the chart is deep enough. Returns what the log should say.
+// when the chart is deep enough. A fresh chart also resolves the nearest
+// uncharted neighbour's character, so each discovery bends the next leg.
 export function completeScan(state, site) {
   const first = !site.scanned;
   site.scanned = true;
   let gained = 0;
+  let intel = [];
   if (first) {
     gained = 2 + site.ring;
     state.resources.data += gained;
+    intel = revealIntel(state, 1);
   }
   const charted = chartedCount(state.sites);
   let unlockedNow = false;
@@ -69,7 +73,7 @@ export function completeScan(state, site) {
     state.heartUnlocked = true;
     unlockedNow = true;
   }
-  return { first, gained, charted, unlockedNow };
+  return { first, gained, charted, unlockedNow, intel };
 }
 
 // The actions a site's survey offers, with live costs and availability.
@@ -174,6 +178,8 @@ export function applyAction(state, site, actionId, rng) {
       warn = true;
       extra = " Tidal stress creaked the frame (-5 hull).";
     }
+    const intel = revealIntel(state, 1);
+    if (intel.length) extra += " Long-range sweep resolved " + intel[0].name + ": " + intel[0].intel + ".";
     return { text: "studied " + site.name + " for " + take + " data." + extra, warn, floater: "+" + take + " ✦" };
   }
 
@@ -227,6 +233,8 @@ export function openSurvey(state, site, els, onAction, onClose) {
   if (site.breathable) chips.push("Breathable air");
   if (site.services) chips.push("Refuel + repair dock");
   if (site.hazard) chips.push("Hazard: " + site.hazard);
+  const nextIntel = state.sites.find((s) => s.intel && !s.scanned);
+  if (nextIntel) chips.push("Intel: " + nextIntel.name + " — " + nextIntel.intel);
   if (chips.length === 0) chips.push("Nothing left to take");
   for (const text of chips) {
     const chip = document.createElement("span");

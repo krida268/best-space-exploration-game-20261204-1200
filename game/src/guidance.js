@@ -1,6 +1,9 @@
-// guidance.js — the captain's next useful move, stated plainly.
+// guidance.js — the captain's next useful move, stated plainly: the
+// objective, the planned route with its fuel price, and the return margin
+// that says whether the next burn is brave or foolish.
 import { dist } from "./rng.js";
 import { HEART_UNLOCK, chartedCount, heartSite, nearestUncharted } from "./world.js";
+import { planRoute, returnMargin } from "./route.js";
 
 export function firstLightSite(sites) {
   return sites.find((site) => site.firstLight) || sites.find((site) => site.ring === 1 && site.kind === "planet") || null;
@@ -31,6 +34,8 @@ export function guidanceFor(state) {
   const target = openTarget(state);
   const gap = target ? scanGap(target, state.ship.x, state.ship.y) : Infinity;
   const left = Math.max(0, HEART_UNLOCK - charted);
+  const routePlan = planRoute(state);
+  const margin = returnMargin(state);
   let headline;
   let route;
   if (state.heartUnlocked) {
@@ -44,9 +49,17 @@ export function guidanceFor(state) {
     headline = "Chart " + left + " more site" + (left === 1 ? "" : "s") + " to unseal the Heart.";
     route = target ? "Nearest uncharted: " + target.name + " · " + Math.round(gap) + "u · " + routeWord(gap) : "Nearest uncharted: none in reach";
   }
+  if (target && target.intel && !target.scanned) {
+    route += " · intel: " + target.intel;
+  }
   if (state.scan && state.scan.site) {
     route = "Scanning " + state.scan.site.name + " · " + Math.round(state.scan.progress * 100) + "%";
   }
+  const marginText = margin.haven
+    ? margin.safe
+      ? "Return margin +" + margin.margin + " fuel via " + margin.haven.name
+      : "STRANDED RISK — " + margin.haven.name + " needs " + margin.need + " fuel"
+    : "No refuel in reach";
   return {
     charted,
     left,
@@ -54,6 +67,9 @@ export function guidanceFor(state) {
     gap,
     headline,
     route,
+    routePlan,
+    margin,
+    marginText,
     pips: Math.min(charted, HEART_UNLOCK),
     unlocked: state.heartUnlocked,
   };

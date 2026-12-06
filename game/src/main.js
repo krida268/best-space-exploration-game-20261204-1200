@@ -10,6 +10,7 @@ import { drawScene } from "./render.js";
 import { grabHud, updateHud, renderLog, drawMinimap, showPrompt, showToast, hideToast, siteInScanRange } from "./hud.js";
 import { updateScan, completeScan, applyAction, openSurvey, closeSurvey, surveyActions } from "./survey.js";
 import { firstLightBrief, guidanceFor, milestoneText } from "./guidance.js";
+import { createEventDirector, updateCaches, updateEvents } from "./events.js";
 import { createAudio } from "./audio.js";
 import { applyShot } from "./shots.js";
 
@@ -46,13 +47,17 @@ let trailAt = 0;
 
 function newExpedition(seed) {
   const sector = generateSector(seed);
+  const rng = makeRng(seed * 7919 + 13);
   return {
     mode: "title",
     seed,
-    rng: makeRng(seed * 7919 + 13),
+    rng,
     sites: sector.sites,
     nebulae: sector.nebulae,
     starLayers: sector.starLayers,
+    caches: sector.caches,
+    backdrop: sector.backdrop,
+    events: createEventDirector(rng),
     ship: createShip(),
     shipSpeed: 0,
     resources: { fuel: 100, oxygen: 100, hull: 100, minerals: 6, data: 0 },
@@ -64,6 +69,7 @@ function newExpedition(seed) {
     floaters: [],
     shockwaves: [],
     trail: [],
+    ribbon: [],
     scan: { site: null, progress: 0 },
     surveySite: null,
     heartUnlocked: false,
@@ -113,6 +119,29 @@ function addShockwave(x, y, color, maxRadius) {
   });
 }
 
+// Sector weather and cache scoops speak through here: log, banner, sound.
+function announceEvent(event) {
+  logEvent(event.text, event.warn);
+  if (event.toast) {
+    showToast(hud, event.toast);
+    toastUntil = state.time + 3.0;
+  }
+  if (event.kind === "cache") {
+    audio.cachePickup();
+    addFloater(event.x, event.y - 34, event.toast, event.color || "#ffe98a");
+    burst(event.x, event.y, event.color || "#ffd23c", 16);
+  } else if (event.kind === "meteor-ore") {
+    audio.action();
+    addFloater(event.x, event.y - 30, "+2 ◆", "#ffd23c");
+    burst(event.x, event.y, "#ffd23c", 10);
+  } else if (event.kind === "meteor-hit") {
+    audio.denied();
+    burst(event.x, event.y, "#ff8a7c", 12);
+  } else {
+    audio.sectorEvent();
+  }
+}
+
 function setMode(mode) {
   state.mode = mode;
   titleScreen.classList.toggle("hidden", mode !== "title");
@@ -159,6 +188,15 @@ function computeScore() {
   return score;
 }
 
+function captainRank(score, won) {
+  if (won && score >= 2200) return "CHARTMASTER OF THE UNLIT";
+  if (won) return "CAPTAIN OF THE REACHES";
+  if (score >= 1400) return "SEASONED SURVEYOR";
+  if (score >= 800) return "DEEP-CHART PILOT";
+  if (score >= 350) return "ROUTE FINDER";
+  return "GREENHORN OF THE DARK";
+}
+
 function showEnd(won, cause) {
   state.outcome = won ? "win" : "lose";
   setMode("end");
@@ -185,6 +223,13 @@ function showEnd(won, cause) {
   }
   const logEl = document.getElementById("end-log");
   logEl.innerHTML = "";
+  const rankLi = document.createElement("li");
+  const rankSol = document.createElement("span");
+  rankSol.className = "sol";
+  rankSol.textContent = "Rank — ";
+  rankLi.appendChild(rankSol);
+  rankLi.appendChild(document.createTextNode(captainRank(computeScore(), won) + "."));
+  logEl.appendChild(rankLi);
   for (const entry of state.log.slice(-6)) {
     const li = document.createElement("li");
     const sol = document.createElement("span");
@@ -221,9 +266,15 @@ function onScanDone(site) {
   const result = completeScan(state, site);
   audio.discovery();
   burst(site.x, site.y, "#7cf2d3", 30);
+  burst(site.x, site.y, "#ffd23c", 14);
   addShockwave(site.x, site.y, site.kind === "heart" ? "#ffe98a" : "#7cf2d3", site.radius + 190);
   if (result.gained) {
     addFloater(site.x, site.y - site.radius - 56, "+" + result.gained + " DATA", "#7cf2d3");
+  }
+  if (result.intel && result.intel.length) {
+    const found = result.intel[0];
+    logEvent("long-range sweep resolved " + found.name + ": " + found.intel + ".", false);
+    audio.routeBlip();
   }
   if (site.kind === "heart") {
     logEvent("surveyed the Heart of the Unlit. The chart is whole. +" + result.gained + " data");
@@ -259,6 +310,10 @@ function updateFlight(dt) {
   const events = updateShip(state, helm, dt);
   state.shipSpeed = shipSpeed(state.ship);
   updateWorldMotion(state, state.time);
+  if (state.mode === "play") {
+    updateEvents(state, dt, announceEvent);
+    updateCaches(state, dt, announceEvent);
+  }
 
   if (events.wormhole) {
     audio.wormhole();
@@ -310,17 +365,24 @@ function updateFlight(dt) {
   // Air pressure: the expedition clock never stops.
   state.resources.oxygen = clamp(state.resources.oxygen - OXYGEN_PER_SECOND * dt, 0, 100);
 
-  // Trail for the chart.
+  // Trail for the chart, ribbon for the eye.
   if (state.time - trailAt > 0.6) {
     trailAt = state.time;
     state.trail.push({ x: state.ship.x, y: state.ship.y });
     if (state.trail.length > 500) state.trail.shift();
   }
+  state.ribbon.push({ x: state.ship.x, y: state.ship.y });
+  if (state.ribbon.length > 26) state.ribbon.shift();
 
-  // Camera follows with a soft lag.
+  // Camera follows with a soft lag, leans into the drift, and breathes
+  // out a touch at speed so the next world enters the frame sooner.
   const k = Math.min(1, dt * 3.2);
-  state.camera.x += (state.ship.x - state.camera.x) * k;
-  state.camera.y += (state.ship.y - state.camera.y) * k;
+  const lookX = state.ship.x + state.ship.vx * 0.32;
+  const lookY = state.ship.y + state.ship.vy * 0.32;
+  state.camera.x += (lookX - state.camera.x) * k;
+  state.camera.y += (lookY - state.camera.y) * k;
+  const targetZoom = state.shipSpeed > 240 ? 0.9 : 1;
+  state.camera.zoom += (targetZoom - state.camera.zoom) * Math.min(1, dt * 1.6);
 
   const res = state.resources;
   if (res.hull < 30 || res.oxygen < 22) audio.alarm(state.time);
@@ -400,7 +462,8 @@ function startFlight() {
   setMode("play");
   const guide = guidanceFor(state);
   logEvent("the Meridian crossed the entry beacon. " + firstLightBrief(state));
-  showToast(hud, guide.target ? "First light: " + guide.target.name + " — hold E in its ring" : "Chart 8 sites to unlock the Heart of the Unlit");
+  logEvent("a lost fuel cache drifts on the road to first light — scoop it on the way.", false);
+  showToast(hud, guide.target ? "First light: " + guide.target.name + " — scoop the cache, hold E in its ring" : "Chart 8 sites to unlock the Heart of the Unlit");
   toastUntil = state.time + 3.4;
 }
 
@@ -424,6 +487,8 @@ document.getElementById("help-close").addEventListener("click", () => {
 // ---------- boot ----------
 
 state = newExpedition(Number.isFinite(seedParam) ? seedParam : 1);
+// A quiet handle for the maker's own playtests; the game never reads it.
+window.__starchartState = () => state;
 renderLog(hud, state);
 if (shotName) {
   setMode("play");
@@ -433,7 +498,7 @@ if (shotName) {
   });
   renderLog(hud, state);
   if (state.mode === "map") setMode("map");
-  if (shotName === "end") setMode("end");
+  if (shotName === "end" && state.mode === "end") setMode("end");
 } else {
   // Frame the title over the sector's closest pair of worlds.
   let pairMid = { x: 0, y: 260 };

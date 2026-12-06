@@ -1,6 +1,6 @@
 // world.js — builds the Unlit Reaches: sixteen chartable sites laid out in
 // rings around the entry beacon, richer the further out they sit, plus the
-// nebula tints and star layers the renderer parallaxes behind them.
+// nebula tints, star layers and drifting supply caches the captain chases.
 
 import { makeRng, range, intRange, pick, TAU } from "./rng.js";
 
@@ -124,6 +124,24 @@ export const FLAVOR_ART = {
   heart: { radius: 70, base: "#ffe98a", light: "#fffbe8", dark: "#8a6a1d", accent: "#ff9ad5" },
 };
 
+// Moons give the big worlds a silhouette of their own: gas giants carry
+// two, ocean and verdant worlds one, everything else flies bare.
+function makeMoons(rng, cast) {
+  if (cast.kind !== "planet") return [];
+  const count = cast.flavor === "gas" ? 2 : cast.flavor === "ocean" || cast.flavor === "verdant" ? 1 : 0;
+  const moons = [];
+  for (let i = 0; i < count; i++) {
+    moons.push({
+      orbit: 1.55 + i * 0.5 + range(rng, 0, 0.18),
+      size: range(rng, 0.13, 0.2),
+      phase: range(rng, 0, TAU),
+      speed: range(rng, 0.25, 0.5) * (rng() < 0.5 ? 1 : -1),
+      tint: pick(rng, ["#d8cbb8", "#bfe3f5", "#e8d98a", "#c8b8e8"]),
+    });
+  }
+  return moons;
+}
+
 function placeSites(rng) {
   const sites = [];
   const usedAngles = { 1: [], 2: [], 3: [], 4: [] };
@@ -162,8 +180,10 @@ function placeSites(rng) {
       scanned: false,
       mined: 0,
       studied: 0,
+      intel: null,
       seed: intRange(rng, 1, 999999),
       orbitPhase: range(rng, 0, TAU),
+      moons: makeMoons(rng, cast),
     });
   });
   placeFirstLight(sites, rng);
@@ -217,12 +237,67 @@ function placeStars(rng) {
   return layers;
 }
 
+// Drifting supply caches: canisters some earlier captain lost, still
+// tumbling through the dark. One always drifts on the road to first light
+// so a new captain learns to scoop cargo in the first minute.
+export const CACHE_KINDS = {
+  fuel: { label: "FUEL CACHE", amount: 22, color: "#ffd23c" },
+  minerals: { label: "ORE POD", amount: 5, color: "#ffb36b" },
+  oxygen: { label: "AIR CANISTER", amount: 30, color: "#7cf2d3" },
+  hull: { label: "PATCH KIT", amount: 18, color: "#9dff8a" },
+};
+
+export function placeCaches(rng, sites) {
+  const caches = [];
+  const first = sites.find((s) => s.firstLight);
+  if (first) {
+    caches.push({
+      id: 0,
+      kind: "fuel",
+      x: ENTRY_BEACON.x + (first.x - ENTRY_BEACON.x) * 0.45,
+      y: ENTRY_BEACON.y + (first.y - ENTRY_BEACON.y) * 0.45 + 60,
+      vx: range(rng, -9, 9),
+      vy: range(rng, -9, 9),
+      spin: range(rng, 0, TAU),
+      taken: false,
+    });
+  }
+  for (let i = caches.length; i < 10; i++) {
+    const a = range(rng, 0, TAU);
+    const r = range(rng, 900, 4800);
+    caches.push({
+      id: i,
+      kind: pick(rng, ["fuel", "minerals", "oxygen", "hull", "fuel", "minerals"]),
+      x: Math.cos(a) * r,
+      y: Math.sin(a) * r,
+      vx: range(rng, -12, 12),
+      vy: range(rng, -12, 12),
+      spin: range(rng, 0, TAU),
+      taken: false,
+    });
+  }
+  return caches;
+}
+
+// A far-off galaxy smudge and a brighter nebula shoulder near the Heart,
+// so the edge of the sector reads as somewhere, not just far.
+function placeBackdrop(rng, sites) {
+  const heart = sites.find((s) => s.kind === "heart");
+  return {
+    galaxy: { x: range(rng, -3200, 3200), y: range(rng, -3200, 3200), r: range(rng, 420, 640), tilt: range(rng, 0, TAU) },
+    heartGlow: heart ? { x: heart.x, y: heart.y, r: 1500 } : null,
+  };
+}
+
 export function generateSector(seed) {
   const rng = makeRng(seed);
+  const sites = placeSites(rng);
   return {
-    sites: placeSites(rng),
+    sites,
     nebulae: placeNebulae(rng),
     starLayers: placeStars(rng),
+    caches: placeCaches(rng, sites),
+    backdrop: placeBackdrop(rng, sites),
     seed,
   };
 }

@@ -22,6 +22,8 @@ export function grabHud() {
     charted: document.getElementById("count-charted"),
     objective: document.getElementById("objective-text"),
     route: document.getElementById("objective-route"),
+    plan: document.getElementById("objective-plan"),
+    margin: document.getElementById("objective-margin"),
     pips: document.getElementById("heart-pips"),
     sol: document.getElementById("sol-clock"),
     logList: document.getElementById("log-list"),
@@ -62,6 +64,11 @@ export function updateHud(hud, state) {
   const guide = guidanceFor(state);
   hud.objective.textContent = guide.headline;
   if (hud.route) hud.route.textContent = guide.route;
+  if (hud.plan) hud.plan.textContent = guide.routePlan.summary;
+  if (hud.margin) {
+    hud.margin.textContent = guide.marginText;
+    hud.margin.classList.toggle("risk", !guide.margin.safe);
+  }
   renderHeartPips(hud, guide);
   hud.sol.textContent = "SOL " + state.sol + " · " + Math.round(state.shipSpeed) + " u/s";
 }
@@ -115,15 +122,37 @@ export function drawMinimap(hud, state) {
   ctx.stroke();
 
   const guide = guidanceFor(state);
-  if (guide.target) {
-    ctx.strokeStyle = guide.unlocked ? "rgba(255,233,138,0.75)" : "rgba(255,210,60,0.55)";
-    ctx.lineWidth = 1.6;
+  // The planned route, leg by leg, so the minimap reads as an itinerary.
+  if (guide.routePlan.legs.length) {
+    ctx.strokeStyle = guide.unlocked ? "rgba(255,233,138,0.85)" : "rgba(255,210,60,0.7)";
+    ctx.lineWidth = 1.7;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(cx + state.ship.x * scale, cx + state.ship.y * scale);
-    ctx.lineTo(cx + guide.target.x * scale, cx + guide.target.y * scale);
+    for (const leg of guide.routePlan.legs) {
+      ctx.lineTo(cx + leg.site.x * scale, cx + leg.site.y * scale);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
+    for (const leg of guide.routePlan.legs) {
+      ctx.fillStyle = leg.kind === "refuel" ? "#7cf2d3" : leg.kind === "heart" ? "#ffe98a" : "#ffd23c";
+      ctx.beginPath();
+      ctx.arc(cx + leg.site.x * scale, cx + leg.site.y * scale, 2.2, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  // Drifting caches as small diamonds worth a detour.
+  for (const cache of state.caches || []) {
+    if (cache.taken) continue;
+    const x = cx + cache.x * scale;
+    const y = cx + cache.y * scale;
+    ctx.fillStyle = "#ffffff";
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-2, -2, 4, 4);
+    ctx.restore();
   }
 
   for (const site of state.sites) {

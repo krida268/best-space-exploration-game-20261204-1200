@@ -3,7 +3,7 @@
 // Meridian with her drive flare, scan rings, and the full sector chart.
 
 import { makeRng, TAU, clamp } from "./rng.js";
-import { FLAVOR_ART, SECTOR_RADIUS, heartSite } from "./world.js";
+import { CACHE_KINDS, FLAVOR_ART, SECTOR_RADIUS, heartSite } from "./world.js";
 import { guidanceFor } from "./guidance.js";
 
 export const VIEW_W = 1280;
@@ -50,10 +50,63 @@ function drawAuroraVeils(ctx, state, t) {
 
 // ---------- background ----------
 
+function drawGalaxySmudge(ctx, state, t) {
+  const backdrop = state.backdrop;
+  if (!backdrop) return;
+  const cam = state.camera;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  if (backdrop.heartGlow) {
+    const p = worldToScreen(state, backdrop.heartGlow.x, backdrop.heartGlow.y);
+    const r = backdrop.heartGlow.r * cam.zoom;
+    if (onScreen(p, r)) {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      g.addColorStop(0, "rgba(255,190,90,0.10)");
+      g.addColorStop(1, "rgba(4,6,15,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      ctx.fill();
+    }
+  }
+  const galaxy = backdrop.galaxy;
+  const gp = worldToScreen(state, galaxy.x, galaxy.y);
+  const gr = galaxy.r * cam.zoom;
+  if (onScreen(gp, gr)) {
+    ctx.translate(gp.x, gp.y);
+    ctx.rotate(galaxy.tilt);
+    for (let arm = 0; arm < 2; arm++) {
+      ctx.strokeStyle = "rgba(190,205,255,0.10)";
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const f = i / 24;
+        const a = arm * Math.PI + f * 2.4 + t * 0.004;
+        const rr = gr * (0.12 + f * 0.85);
+        const x = Math.cos(a) * rr;
+        const y = Math.sin(a) * rr * 0.42;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, gr * 0.3);
+    core.addColorStop(0, "rgba(255,244,214,0.35)");
+    core.addColorStop(1, "rgba(255,244,214,0)");
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, gr * 0.3, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawBackground(ctx, state, t) {
   ctx.fillStyle = "#04060f";
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const cam = state.camera;
+
+  drawGalaxySmudge(ctx, state, t);
 
   for (const neb of state.nebulae) {
     const p = worldToScreen(state, neb.x, neb.y);
@@ -111,6 +164,90 @@ function shadeSphere(ctx, x, y, r, art, lightAngle) {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, TAU);
   ctx.fill();
+}
+
+function drawMoons(ctx, site, x, y, r, t) {
+  for (const moon of site.moons || []) {
+    const a = moon.phase + t * moon.speed;
+    const mx = x + Math.cos(a) * r * moon.orbit;
+    const my = y + Math.sin(a) * r * moon.orbit * 0.72;
+    const mr = Math.max(3, r * moon.size);
+    ctx.strokeStyle = "rgba(190,210,255,0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * moon.orbit, r * moon.orbit * 0.72, 0, 0, TAU);
+    ctx.stroke();
+    const g = ctx.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.2, mx, my, mr * 1.2);
+    g.addColorStop(0, "#ffffff");
+    g.addColorStop(0.5, moon.tint);
+    g.addColorStop(1, "#3d4460");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, TAU);
+    ctx.fill();
+  }
+}
+
+// The night side: a soft terminator plus, on living worlds, the pinprick
+// lights of whoever already calls the place home.
+function drawTerminator(ctx, site, x, y, r, t) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.clip();
+  const shadow = ctx.createLinearGradient(x - r, y - r * 0.4, x + r, y + r * 0.5);
+  shadow.addColorStop(0, "rgba(2,4,12,0)");
+  shadow.addColorStop(0.58, "rgba(2,4,12,0.12)");
+  shadow.addColorStop(1, "rgba(2,4,12,0.52)");
+  ctx.fillStyle = shadow;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  if (site.flavor === "verdant" || site.flavor === "ocean") {
+    const rng = makeRng(site.seed + 77);
+    ctx.fillStyle = "rgba(255,220,130,0.9)";
+    for (let i = 0; i < 16; i++) {
+      const lx = x + r * (0.18 + rng() * 0.68);
+      const ly = y + (rng() - 0.5) * r * 1.3;
+      if (Math.hypot(lx - x, ly - y) > r * 0.92) continue;
+      ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 1.3 + i * 1.7));
+      ctx.beginPath();
+      ctx.arc(lx, ly, 1.5, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  if (site.flavor === "ice") {
+    ctx.strokeStyle = "rgba(124,242,211,0.5)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const f = i / 16;
+      const ax = x - r * 0.8 + f * r * 1.6;
+      const ay = y - r * 0.62 + Math.sin(f * 9 + t * 0.8) * r * 0.09;
+      if (i === 0) ctx.moveTo(ax, ay);
+      else ctx.lineTo(ax, ay);
+    }
+    ctx.stroke();
+  }
+  if (site.flavor === "crystal") {
+    const rng = makeRng(site.seed + 31);
+    ctx.fillStyle = "#ffffff";
+    for (let i = 0; i < 7; i++) {
+      const gx = x + (rng() - 0.5) * r * 1.5;
+      const gy = y + (rng() - 0.5) * r * 1.5;
+      const tw = 0.4 + 0.6 * Math.abs(Math.sin(t * 2.2 + i * 2.1));
+      ctx.globalAlpha = tw;
+      const s = 3 + tw * 3;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy - s);
+      ctx.lineTo(gx + s * 0.35, gy);
+      ctx.lineTo(gx, gy + s);
+      ctx.lineTo(gx - s * 0.35, gy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
 }
 
 function drawPlanetDetails(ctx, site, x, y, r, t) {
@@ -423,8 +560,10 @@ function drawSite(ctx, state, site, t) {
 
   if (site.kind === "planet") {
     drawPlanetAura(ctx, site, p.x, p.y, r, t);
+    drawMoons(ctx, site, p.x, p.y, r, t);
     shadeSphere(ctx, p.x, p.y, r, FLAVOR_ART[site.flavor], -0.85);
     drawPlanetDetails(ctx, site, p.x, p.y, r, t);
+    drawTerminator(ctx, site, p.x, p.y, r, t);
   } else if (site.kind === "station") {
     drawStation(ctx, site, p.x, p.y, r, t);
   } else if (site.kind === "asteroids") {
@@ -458,7 +597,13 @@ function drawSite(ctx, state, site, t) {
   // Name plate.
   ctx.font = "700 15px 'Segoe UI', system-ui, sans-serif";
   ctx.textAlign = "center";
-  const label = site.scanned ? site.name : site.kind === "heart" && !state.heartUnlocked ? "??? — sealed" : site.name + " ?";
+  const label = site.scanned
+    ? site.name
+    : site.kind === "heart"
+      ? state.heartUnlocked
+        ? "Heart of the Unlit — OPEN"
+        : "??? — sealed"
+      : site.name + (site.intel ? " · " + site.intel : " ?");
   const w = ctx.measureText(label).width + 18;
   const ly = p.y - r - 26;
   ctx.fillStyle = "rgba(8,12,28,0.78)";
@@ -484,10 +629,46 @@ function drawWormholeTwin(ctx, state, site, t) {
 function drawShip(ctx, state, t) {
   const ship = state.ship;
   const p = worldToScreen(state, ship.x, ship.y);
+
+  // Engine ribbon: the last seconds of flight, fading astern.
+  const ribbon = state.ribbon || [];
+  if (ribbon.length > 2) {
+    for (let i = 1; i < ribbon.length; i++) {
+      const a = worldToScreen(state, ribbon[i - 1].x, ribbon[i - 1].y);
+      const b = worldToScreen(state, ribbon[i].x, ribbon[i].y);
+      const f = i / ribbon.length;
+      ctx.strokeStyle = "rgba(255," + Math.round(150 + f * 70) + ",70," + (f * 0.4).toFixed(3) + ")";
+      ctx.lineWidth = 1 + f * 4.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+  }
+
+  // Speed streaks when the Meridian is really moving.
+  const speed = state.shipSpeed || 0;
+  if (speed > 230) {
+    const back = Math.atan2(ship.vy, ship.vx) + Math.PI;
+    ctx.strokeStyle = "rgba(210,230,255,0.35)";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 7; i++) {
+      const off = (i - 3) * 13;
+      const ox = Math.cos(back + Math.PI / 2) * off;
+      const oy = Math.sin(back + Math.PI / 2) * off;
+      const len = 26 + (speed - 230) * 0.35 + Math.sin(t * 17 + i * 2.3) * 6;
+      ctx.beginPath();
+      ctx.moveTo(p.x + ox, p.y + oy);
+      ctx.lineTo(p.x + ox + Math.cos(back) * len, p.y + oy + Math.sin(back) * len);
+      ctx.stroke();
+    }
+  }
+
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(ship.heading);
-  ctx.scale(1.18, 1.18);
+  ctx.scale(1.42, 1.42);
 
   // Drive flare behind the hull.
   if (ship.flare > 0.03) {
@@ -543,6 +724,17 @@ function drawShip(ctx, state, t) {
   ctx.beginPath();
   ctx.arc(-6, 17, 2.4, 0, TAU);
   ctx.fill();
+
+  // Survey dish on the spine, sweeping as she works.
+  ctx.strokeStyle = "#aebfe8";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(-9, 0, 5.5, Math.PI * 0.7 + Math.sin(t * 1.8) * 0.3, Math.PI * 1.3 + Math.sin(t * 1.8) * 0.3);
+  ctx.stroke();
+  ctx.fillStyle = "#7cf2d3";
+  ctx.beginPath();
+  ctx.arc(-9, 0, 1.5, 0, TAU);
+  ctx.fill();
   ctx.restore();
 
   // Braking puffs.
@@ -550,9 +742,15 @@ function drawShip(ctx, state, t) {
     ctx.strokeStyle = "rgba(174,227,255,0.6)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 30 + Math.sin(t * 10) * 3, 0, TAU);
+    ctx.arc(p.x, p.y, 36 + Math.sin(t * 10) * 3, 0, TAU);
     ctx.stroke();
   }
+
+  // Her name, painted small under the hull.
+  ctx.font = "800 11px 'Segoe UI', system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "rgba(232,236,247,0.85)";
+  ctx.fillText("SV MERIDIAN", p.x, p.y + 42);
 }
 
 // ---------- overlays in world space ----------
@@ -623,10 +821,157 @@ function drawScanRing(ctx, state, t) {
   }
   ctx.globalAlpha = 1;
 
+  // Sonar pulses leave the ship; the surface answers with lit survey marks.
+  for (let i = 0; i < 3; i++) {
+    const phase = (t * 0.9 + i / 3) % 1;
+    ctx.strokeStyle = "rgba(124,242,211," + (0.4 * (1 - phase)).toFixed(3) + ")";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, 18 + phase * 90, 0, TAU);
+    ctx.stroke();
+  }
+  const rng = makeRng(scan.site.seed + 5);
+  const lit = Math.floor(scan.progress * 14);
+  ctx.fillStyle = "#eafff6";
+  for (let i = 0; i < 14; i++) {
+    const a = rng() * TAU;
+    const rr = Math.sqrt(rng()) * scan.site.radius * state.camera.zoom * 0.92;
+    ctx.globalAlpha = i < lit ? 0.95 : 0.18;
+    ctx.beginPath();
+    ctx.arc(p.x + Math.cos(a) * rr, p.y + Math.sin(a) * rr, i < lit ? 3 : 2, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
   ctx.font = "800 16px 'Segoe UI', system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.fillStyle = "#eafff6";
   ctx.fillText("SCANNING " + Math.round(scan.progress * 100) + "%", p.x, p.y + r + 26);
+}
+
+// The planned route drawn on the world itself: dashed legs, a fuel price
+// on each, refuel stops ringed teal — the decision, made visible.
+function drawRouteLine(ctx, state) {
+  if (state.mode !== "play" && state.mode !== "survey") return;
+  const guide = guidanceFor(state);
+  const legs = guide.routePlan.legs;
+  if (!legs.length) return;
+  let from = worldToScreen(state, state.ship.x, state.ship.y);
+  legs.forEach((leg, index) => {
+    const to = worldToScreen(state, leg.site.x, leg.site.y);
+    const color = leg.kind === "heart" ? "rgba(255,233,138,0.85)" : leg.kind === "refuel" ? "rgba(124,242,211,0.8)" : "rgba(255,210,60,0.75)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = index === 0 ? 2.6 : 1.8;
+    ctx.setLineDash([9, 8]);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Leg price at the midpoint, when the leg is on screen and long
+    // enough for the price tag to sit clear of the ship and the ring.
+    const mx = (from.x + to.x) / 2;
+    const my = (from.y + to.y) / 2;
+    if (leg.gap > 220 && mx > 30 && mx < VIEW_W - 30 && my > 30 && my < VIEW_H - 30) {
+      const text = leg.fuel + " fuel";
+      ctx.font = "800 12px 'Segoe UI', system-ui, sans-serif";
+      const w = ctx.measureText(text).width + 14;
+      ctx.fillStyle = "rgba(8,12,28,0.82)";
+      ctx.beginPath();
+      ctx.roundRect(mx - w / 2, my - 11, w, 22, 6);
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.fillStyle = color;
+      ctx.fillText(text, mx, my + 4);
+    }
+    if (leg.kind === "refuel") {
+      ctx.strokeStyle = "rgba(124,242,211,0.9)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(to.x, to.y, leg.site.radius * state.camera.zoom + 14, 0, TAU);
+      ctx.stroke();
+    }
+    from = to;
+  });
+}
+
+function drawCaches(ctx, state, t) {
+  for (const cache of state.caches || []) {
+    if (cache.taken) continue;
+    const p = worldToScreen(state, cache.x, cache.y);
+    if (!onScreen(p, 60)) continue;
+    const spec = CACHE_KINDS[cache.kind];
+    const pulse = 1 + Math.sin(t * 2.4 + cache.spin) * 0.12;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 34 * pulse);
+    g.addColorStop(0, spec.color + "55");
+    g.addColorStop(1, "rgba(4,6,15,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 34 * pulse, 0, TAU);
+    ctx.fill();
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(cache.spin);
+    ctx.fillStyle = "#101a38";
+    ctx.strokeStyle = spec.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-9, -7, 18, 14, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = spec.color;
+    ctx.fillRect(-2, -4, 4, 8);
+    ctx.restore();
+    ctx.font = "800 10.5px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = spec.color;
+    ctx.fillText(spec.label, p.x, p.y + 26);
+  }
+}
+
+function drawSectorWeather(ctx, state, t) {
+  const director = state.events;
+  if (!director) return;
+  if (director.wind) {
+    const a = director.wind.angle;
+    ctx.strokeStyle = "rgba(190,230,255,0.30)";
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 14; i++) {
+      const seedX = ((i * 197 + Math.floor(t * 130)) % (VIEW_W + 240)) - 120;
+      const seedY = (i * 89) % VIEW_H;
+      const x = seedX + Math.cos(a) * 0;
+      const y = seedY + Math.sin(a) * ((i * 37) % 60);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(a) * 46, y + Math.sin(a) * 46);
+      ctx.stroke();
+    }
+  }
+  for (const meteor of director.meteors || []) {
+    if (meteor.taken) continue;
+    const p = worldToScreen(state, meteor.x, meteor.y);
+    if (!onScreen(p, 60)) continue;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(meteor.spin);
+    ctx.fillStyle = "#c8a86a";
+    ctx.beginPath();
+    for (let j = 0; j < 6; j++) {
+      const aa = (j / 6) * TAU;
+      const rr = meteor.size * (0.7 + ((j * 37) % 10) / 22);
+      const px = Math.cos(aa) * rr;
+      const py = Math.sin(aa) * rr;
+      if (j === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "rgba(255,220,130,0.9)";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.2, 0, TAU);
+    ctx.fill();
+  }
 }
 
 function drawCompass(ctx, state) {
@@ -835,6 +1180,49 @@ export function drawStarchart(ctx, state, t) {
     ctx.setLineDash([]);
   }
 
+  // The planned route across the chart, priced leg by leg.
+  const guide = guidanceFor(state);
+  if (guide.routePlan.legs.length) {
+    let from = toMap(state.ship.x, state.ship.y);
+    ctx.font = "800 12px 'Segoe UI', system-ui, sans-serif";
+    for (const leg of guide.routePlan.legs) {
+      const to = toMap(leg.site.x, leg.site.y);
+      ctx.strokeStyle = leg.kind === "heart" ? "rgba(255,233,138,0.95)" : leg.kind === "refuel" ? "rgba(124,242,211,0.9)" : "rgba(255,210,60,0.85)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const mx = (from.x + to.x) / 2 + 12;
+      const my = (from.y + to.y) / 2 - 10;
+      const text = leg.fuel + " fuel";
+      const w = ctx.measureText(text).width + 12;
+      ctx.fillStyle = "rgba(8,12,28,0.88)";
+      ctx.beginPath();
+      ctx.roundRect(mx - w / 2, my - 10, w, 20, 5);
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ffe98a";
+      ctx.fillText(text, mx, my + 4);
+      ctx.textAlign = "left";
+      from = to;
+    }
+  }
+
+  // Drifting caches on the chart.
+  for (const cache of state.caches || []) {
+    if (cache.taken) continue;
+    const p = toMap(cache.x, cache.y);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = CACHE_KINDS[cache.kind].color;
+    ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
+    ctx.restore();
+  }
+
   // Entry beacon.
   const home = toMap(0, 260);
   ctx.fillStyle = "#ffffff";
@@ -867,7 +1255,9 @@ export function drawStarchart(ctx, state, t) {
     ctx.stroke();
     ctx.font = "700 13.5px 'Segoe UI', system-ui, sans-serif";
     ctx.fillStyle = site.scanned ? "#c8fff0" : "#ffe98a";
-    const label = site.kind === "heart" && !state.heartUnlocked ? "Heart of the Unlit (sealed)" : site.name + (site.firstLight && !site.scanned ? " · first light" : "");
+    const label = site.kind === "heart" && !state.heartUnlocked
+      ? "Heart of the Unlit (sealed)"
+      : site.name + (site.firstLight && !site.scanned ? " · first light" : "") + (!site.scanned && site.intel ? " — " + site.intel : "");
     const spot = chooseMapLabel(ctx, p, label, placedLabels, labelBlockers);
     placedLabels.push({ x: spot.x, y: spot.y - 12, w: spot.w, h: 16 });
     ctx.strokeStyle = "rgba(190,210,255,0.35)";
@@ -909,7 +1299,7 @@ export function drawStarchart(ctx, state, t) {
   const lx = VIEW_W - 300;
   ctx.fillStyle = "rgba(8,12,28,0.85)";
   ctx.beginPath();
-  ctx.roundRect(lx, 96, 268, 300, 10);
+  ctx.roundRect(lx, 96, 268, 336, 10);
   ctx.fill();
   ctx.strokeStyle = "rgba(140,170,255,0.35)";
   ctx.stroke();
@@ -920,12 +1310,14 @@ export function drawStarchart(ctx, state, t) {
     ["#ffd23c", "Uncharted site — scan to survey"],
     ["#7cf2d3", "Charted site — yields may remain"],
     ["#ffffff", "SV Meridian — your ship"],
-    ["#7cf2d3", "Dashed line — wormhole road"],
+    ["#ffd23c", "Dashed gold — planned route, priced"],
+    ["#7cf2d3", "Dashed teal — wormhole road"],
+    ["#ffb36b", "Diamond — drifting supply cache"],
     ["#ff8a3c", "Outer rings — richer, riskier"],
   ];
   ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
   rows.forEach((row, i) => {
-    const y = 148 + i * 30;
+    const y = 146 + i * 26;
     ctx.fillStyle = row[0];
     ctx.beginPath();
     ctx.arc(lx + 22, y - 4, 5, 0, TAU);
@@ -936,10 +1328,13 @@ export function drawStarchart(ctx, state, t) {
   ctx.fillStyle = "#ffe98a";
   ctx.font = "800 14px 'Segoe UI', system-ui, sans-serif";
   const charted = state.sites.filter((s) => s.scanned).length;
-  ctx.fillText("CHARTED " + charted + " / " + state.sites.length + " SITES", lx + 16, 330);
+  ctx.fillText("CHARTED " + charted + " / " + state.sites.length + " SITES", lx + 16, 356);
   ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
   ctx.fillStyle = "#b9c8ee";
-  ctx.fillText(state.heartUnlocked ? "The Heart is open. Go and see it." : "Chart 8 sites to unseal the Heart.", lx + 16, 356);
+  ctx.fillText(state.heartUnlocked ? "The Heart is open. Go and see it." : "Chart 8 sites to unseal the Heart.", lx + 16, 380);
+  ctx.fillStyle = guide.margin.safe ? "#9dff8a" : "#ff8a7c";
+  ctx.font = "800 12.5px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(guide.marginText, lx + 16, 404);
 }
 
 // ---------- frame ----------
@@ -951,7 +1346,10 @@ export function drawScene(ctx, state, t) {
   }
   drawBackground(ctx, state, t);
   if (state.mode !== "title") drawTrail(ctx, state);
+  drawRouteLine(ctx, state);
   for (const site of state.sites) drawSite(ctx, state, site, t);
+  drawCaches(ctx, state, t);
+  drawSectorWeather(ctx, state, t);
   drawParticles(ctx, state);
   drawShockwaves(ctx, state);
   if (state.mode === "play" || state.mode === "survey") {

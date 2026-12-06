@@ -72,6 +72,18 @@ export function createAudio() {
       tone(392, 0.14, "triangle", 0.14, 0);
       tone(587, 0.2, "triangle", 0.12, 0.07);
     },
+    cachePickup() {
+      tone(784, 0.12, "triangle", 0.16, 0);
+      tone(1046, 0.18, "triangle", 0.14, 0.06);
+      tone(1568, 0.24, "sine", 0.1, 0.12);
+    },
+    sectorEvent() {
+      tone(330, 0.3, "sawtooth", 0.05, 0, 495);
+      tone(990, 0.22, "sine", 0.1, 0.1);
+    },
+    routeBlip() {
+      tone(1175, 0.09, "sine", 0.07, 0);
+    },
     denied() {
       tone(196, 0.2, "square", 0.07, 0, 147);
     },
